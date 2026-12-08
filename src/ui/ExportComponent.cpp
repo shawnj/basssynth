@@ -52,7 +52,7 @@ ExportComponent::ExportComponent (const exporter::Options& initial, std::functio
     };
 
     ringOutButton.setToggleState (initial.ringOut, juce::dontSendNotification);
-    ringOutButton.setTooltip ("Keeps rendering after the last step until the note fades");
+    ringOutButton.setTooltip ("Keeps rendering after the last step until the note, echoes and reverb fade");
     ringOutButton.onClick = [this] { updateSummary(); };
 
     summary.setJustificationType (juce::Justification::topLeft);

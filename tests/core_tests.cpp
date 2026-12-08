@@ -1,6 +1,7 @@
 // Minimal self-contained tests for the engine core (no test framework needed).
 
 #include "BassVoice.h"
+#include "Effects.h"
 #include "MidiMap.h"
 #include "Mixer.h"
 #include "Pattern.h"
@@ -610,6 +611,188 @@ static void testExportLength()
     CHECK (clampExportBars (0) == 1 && clampExportBars (100) == kMaxExportBars);
 }
 
+// --- Effects ------------------------------------------------------------------
+
+static void testEffectSettings()
+{
+    CHECK (near (delaySeconds (DelaySync::d16, 120.0), 0.125));
+    CHECK (near (delaySeconds (DelaySync::d8d, 120.0), 0.375));
+    CHECK (near (delaySeconds (DelaySync::d4, 60.0), 1.0));
+    CHECK (near (delaySeconds (DelaySync::d2, 20.0), kMaxDelaySeconds)); // capped
+
+    for (int i = 0; i < kNumDelaySyncs; ++i)
+        CHECK (delaySyncFromId (delaySyncSpec ((DelaySync) i).id) == (DelaySync) i);
+    for (int i = 0; i < kNumReverbTypes; ++i)
+        CHECK (reverbTypeFromId (reverbTypeSpec ((ReverbType) i).id) == (ReverbType) i);
+    CHECK (delaySyncFromId ("1/7", DelaySync::d4) == DelaySync::d4);
+
+    EffectsSettings wild;
+    wild.delayFeedback = 3.0f;
+    wild.delayMix = -1.0f;
+    wild.reverbSize = NAN;
+    wild.reverbType = (ReverbType) 99;
+    const auto c = clampEffects (wild);
+    CHECK (near (c.delayFeedback, kMaxDelayFeedback));
+    CHECK (near (c.delayMix, 0.0));
+    CHECK (near (c.reverbSize, EffectsSettings {}.reverbSize));
+    CHECK (c.reverbType == ReverbType::hall);
+
+    // Off by default, so old projects sound the same.
+    CHECK (near (EffectsSettings {}.delayMix, 0.0) && near (EffectsSettings {}.reverbMix, 0.0));
+    CHECK (near (mixToGain (0.5f), 0.25) && near (mixToGain (1.0f), 1.0));
+}
+
+// An impulse at frame 0 through the chain, block by block.
+static std::vector<float> impulseThrough (EffectsChain& chain, int frames, std::vector<float>* rightOut = nullptr)
+{
+    std::vector<float> left ((size_t) frames, 0.0f), right ((size_t) frames, 0.0f);
+    left[0] = right[0] = 1.0f;
+    for (int start = 0; start < frames; start += EffectsChain::kMaxBlock)
+    {
+        const int n = std::min (EffectsChain::kMaxBlock, frames - start);
+        chain.process (left.data() + start, right.data() + start, n);
+    }
+    if (rightOut != nullptr)
+        *rightOut = right;
+    return left;
+}
+
+static int firstAbove (const std::vector<float>& v, int from, float level)
+{
+    for (int i = from; i < (int) v.size(); ++i)
+        if (std::abs (v[(size_t) i]) > level)
+            return i;
+    return -1;
+}
+
+static void testEffectsOffIsTransparent()
+{
+    EffectsChain chain;
+    chain.prepare (rate);
+    chain.setSettings ({}, 120.0);
+    chain.snap();
+
+    std::vector<float> left (1000), right (1000);
+    for (size_t i = 0; i < left.size(); ++i)
+        left[i] = right[i] = std::sin ((float) i * 0.05f);
+    const auto original = left;
+    for (int start = 0; start < 1000; start += EffectsChain::kMaxBlock)
+        chain.process (left.data() + start, right.data() + start, std::min (EffectsChain::kMaxBlock, 1000 - start));
+
+    bool same = true;
+    for (size_t i = 0; i < left.size(); ++i)
+        same = same && left[i] == original[i] && right[i] == original[i];
+    CHECK (same);
+    CHECK (! chain.isActive());
+}
+
+static void testDelayEchoes()
+{
+    // 1/16 at 120 BPM is 6000 frames: echoes at 6000, 12000, ... each quieter.
+    EffectsSettings fx;
+    fx.delayTime = DelaySync::d16;
+    fx.delayMix = 1.0f;
+    fx.delayFeedback = 0.5f;
+    fx.delayTone = 1.0f;
+
+    EffectsChain chain;
+    chain.setSettings (fx, 120.0);
+    chain.prepare (rate);
+    std::vector<float> right;
+    const auto left = impulseThrough (chain, 20000, &right);
+
+    const int first = firstAbove (left, 1, 0.01f);
+    CHECK (first >= 5995 && first <= 6010);
+    const int second = firstAbove (left, first + 100, 0.01f);
+    CHECK (second >= 11990 && second <= 12020);
+
+    float p1 = 0.0f, p2 = 0.0f;
+    for (int i = 5900; i < 6200; ++i) p1 = std::max (p1, std::abs (left[(size_t) i]));
+    for (int i = 11900; i < 12200; ++i) p2 = std::max (p2, std::abs (left[(size_t) i]));
+    CHECK (p1 > 0.2f && p2 < p1 * 0.7f && p2 > p1 * 0.3f);
+    CHECK (chain.isActive());
+
+    // The time follows the tempo: at 60 BPM a sixteenth is twice as long.
+    EffectsChain slow;
+    slow.setSettings (fx, 60.0);
+    slow.prepare (rate);
+    const auto slowLeft = impulseThrough (slow, 20000);
+    const int slowFirst = firstAbove (slowLeft, 1, 0.01f);
+    CHECK (slowFirst >= 11995 && slowFirst <= 12010);
+}
+
+static void testPingPong()
+{
+    EffectsSettings fx;
+    fx.delayTime = DelaySync::d16;
+    fx.delayMix = 1.0f;
+    fx.delayFeedback = 0.6f;
+    fx.delayTone = 1.0f;
+    fx.delayPingPong = true;
+
+    EffectsChain chain;
+    chain.setSettings (fx, 120.0);
+    chain.prepare (rate);
+    std::vector<float> right;
+    const auto left = impulseThrough (chain, 20000, &right);
+
+    // First echo on the left only, the second on the right only.
+    auto peak = [] (const std::vector<float>& v, int a, int b)
+    {
+        float p = 0.0f;
+        for (int i = a; i < b; ++i) p = std::max (p, std::abs (v[(size_t) i]));
+        return p;
+    };
+    CHECK (peak (left, 5900, 6200) > 0.2f && peak (right, 5900, 6200) < 1.0e-4f);
+    CHECK (peak (right, 11900, 12200) > 0.1f && peak (left, 11900, 12200) < 1.0e-4f);
+}
+
+static void testReverbTail()
+{
+    EffectsSettings fx;
+    fx.reverbMix = 0.8f;
+    fx.reverbType = ReverbType::hall;
+
+    EffectsChain chain;
+    chain.setSettings (fx, 120.0);
+    chain.prepare (rate);
+    const auto left = impulseThrough (chain, 48000);
+
+    // A tail after the impulse that has died down a lot a second later.
+    float early = 0.0f, late = 0.0f;
+    for (int i = 2000; i < 12000; ++i) early = std::max (early, std::abs (left[(size_t) i]));
+    for (int i = 40000; i < 48000; ++i) late = std::max (late, std::abs (left[(size_t) i]));
+    CHECK (early > 1.0e-3f);
+    CHECK (late < early * 0.5f);
+
+    // Every type makes a tail and stays finite.
+    for (int t = 0; t < kNumReverbTypes; ++t)
+    {
+        fx.reverbType = (ReverbType) t;
+        EffectsChain c;
+        c.setSettings (fx, 120.0);
+        c.prepare (rate);
+        const auto out = impulseThrough (c, 9600);
+        bool finite = true;
+        float tail = 0.0f;
+        for (size_t i = 0; i < out.size(); ++i)
+        {
+            finite = finite && std::isfinite (out[i]);
+            if (i > 100) tail = std::max (tail, std::abs (out[i]));
+        }
+        CHECK (finite);
+        CHECK (tail > 1.0e-4f);
+    }
+
+    // Turning the mix down to 0 ends it.
+    fx.reverbMix = 0.0f;
+    chain.setSettings (fx, 120.0);
+    std::vector<float> l (EffectsChain::kMaxBlock, 0.0f), r (EffectsChain::kMaxBlock, 0.0f);
+    for (int i = 0; i < 200; ++i)
+        chain.process (l.data(), r.data(), EffectsChain::kMaxBlock);
+    CHECK (! chain.isActive());
+}
+
 int main()
 {
     testTiming();
@@ -631,6 +814,11 @@ int main()
     testMidiCcKnobs();
     testQueue();
     testExportLength();
+    testEffectSettings();
+    testEffectsOffIsTransparent();
+    testDelayEchoes();
+    testPingPong();
+    testReverbTail();
 
     if (failures == 0)
         std::printf ("All core tests passed.\n");

@@ -29,6 +29,49 @@ basssynth::SynthSound varToSound (const juce::var& v)
     return sound;
 }
 
+juce::var effectsToVar (const basssynth::EffectsSettings& settings)
+{
+    const auto fx = basssynth::clampEffects (settings);
+    auto* delay = new juce::DynamicObject();
+    delay->setProperty ("time", basssynth::delaySyncSpec (fx.delayTime).id);
+    delay->setProperty ("feedback", fx.delayFeedback);
+    delay->setProperty ("tone", fx.delayTone);
+    delay->setProperty ("mix", fx.delayMix);
+    delay->setProperty ("pingPong", fx.delayPingPong);
+    auto* reverb = new juce::DynamicObject();
+    reverb->setProperty ("type", basssynth::reverbTypeSpec (fx.reverbType).id);
+    reverb->setProperty ("size", fx.reverbSize);
+    reverb->setProperty ("tone", fx.reverbTone);
+    reverb->setProperty ("mix", fx.reverbMix);
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("delay", juce::var (delay));
+    o->setProperty ("reverb", juce::var (reverb));
+    return juce::var (o);
+}
+
+// Projects saved before there were effects have none: both mixes stay at 0.
+basssynth::EffectsSettings varToEffects (const juce::var& v)
+{
+    basssynth::EffectsSettings fx;
+    const auto delay = v.getProperty ("delay", {});
+    const auto reverb = v.getProperty ("reverb", {});
+    auto number = [] (const juce::var& value, float fallback)
+    {
+        return value.isDouble() || value.isInt() || value.isInt64() ? (float) value : fallback;
+    };
+
+    fx.delayTime = basssynth::delaySyncFromId (delay.getProperty ("time", {}).toString().toRawUTF8(), fx.delayTime);
+    fx.delayFeedback = number (delay.getProperty ("feedback", {}), fx.delayFeedback);
+    fx.delayTone = number (delay.getProperty ("tone", {}), fx.delayTone);
+    fx.delayMix = number (delay.getProperty ("mix", {}), fx.delayMix);
+    fx.delayPingPong = (bool) delay.getProperty ("pingPong", fx.delayPingPong);
+    fx.reverbType = basssynth::reverbTypeFromId (reverb.getProperty ("type", {}).toString().toRawUTF8(), fx.reverbType);
+    fx.reverbSize = number (reverb.getProperty ("size", {}), fx.reverbSize);
+    fx.reverbTone = number (reverb.getProperty ("tone", {}), fx.reverbTone);
+    fx.reverbMix = number (reverb.getProperty ("mix", {}), fx.reverbMix);
+    return basssynth::clampEffects (fx);
+}
+
 juce::var patternToVar (const basssynth::Pattern& pattern)
 {
     const auto p = basssynth::clampPattern (pattern);
@@ -152,6 +195,7 @@ juce::String save (const ProjectState& state, const juce::File& file)
     root->setProperty ("swing", basssynth::clampSwing (state.swing));
     root->setProperty ("volumeDb", basssynth::clampVolumeDb (state.volumeDb));
     root->setProperty ("sound", soundToVar (basssynth::clampSound (state.sound)));
+    root->setProperty ("effects", effectsToVar (state.effects));
     root->setProperty ("currentPattern", juce::jlimit (0, basssynth::kNumPatterns - 1, state.currentPattern));
 
     juce::Array<juce::var> patterns;
@@ -187,6 +231,7 @@ juce::String load (const juce::File& file, ProjectState& state)
     loaded.swing = basssynth::clampSwing ((double) root.getProperty ("swing", basssynth::kStraightSwing));
     loaded.volumeDb = basssynth::clampVolumeDb ((float) root.getProperty ("volumeDb", basssynth::kDefaultVolumeDb));
     loaded.sound = varToSound (root.getProperty ("sound", {}));
+    loaded.effects = varToEffects (root.getProperty ("effects", {}));
     loaded.currentPattern = juce::jlimit (0, basssynth::kNumPatterns - 1, (int) root.getProperty ("currentPattern", 0));
 
     if (const auto* patterns = root.getProperty ("patterns", {}).getArray())

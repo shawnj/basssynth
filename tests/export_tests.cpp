@@ -208,6 +208,51 @@ static void testLiveNotes()
     CHECK (! engine.isSounding());
 }
 
+static void testEffectsInExport()
+{
+    // One short note on step 0 of a 4-step pattern, gone well before step 1.
+    exporter::Pattern dry;
+    dry.bpm = 120.0;
+    dry.pattern.length = 4;
+    dry.pattern.steps[0] = { 0, 0, true };
+    dry.sound.params[basssynth::decay] = basssynth::paramSpecs()[basssynth::decay].min;
+    const int len = 4 * sixteenth;
+    const auto plain = exporter::renderToBuffer (dry, rate, len);
+
+    // Effects off (the default): exactly the plain render.
+    auto off = dry;
+    off.effects.delayFeedback = 0.9f;
+    off.effects.reverbSize = 1.0f;
+    const auto same = exporter::renderToBuffer (off, rate, len);
+    bool identical = true;
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 0; i < len; ++i)
+            identical = identical && juce::exactlyEqual (plain.getSample (ch, i), same.getSample (ch, i));
+    CHECK (identical);
+
+    // Delay at 1/8: an echo two steps later, where the dry render is quiet.
+    auto echoed = dry;
+    echoed.effects.delayTime = basssynth::DelaySync::d8;
+    echoed.effects.delayMix = 1.0f;
+    const auto withDelay = exporter::renderToBuffer (echoed, rate, len);
+    const float dryAtEcho = peakOf (plain, 2 * sixteenth, 2 * sixteenth + 1000);
+    const float wetAtEcho = peakOf (withDelay, 2 * sixteenth, 2 * sixteenth + 1000);
+    CHECK (wetAtEcho > 0.05f && wetAtEcho > dryAtEcho * 10.0f);
+    // Nothing before the echo but the dry note.
+    CHECK (std::abs (peakOf (withDelay, sixteenth, 2 * sixteenth - 10) - peakOf (plain, sixteenth, 2 * sixteenth - 10)) < 1.0e-4f);
+
+    // Reverb: ring-out keeps going while the tail sounds, and stops when it ends.
+    auto wet = dry;
+    wet.effects.reverbMix = 0.8f;
+    wet.effects.reverbType = basssynth::ReverbType::hall;
+    wet.effects.reverbSize = 0.8f;
+    const auto plainRing = exporter::renderToBuffer (dry, rate, len, true);
+    const auto wetRing = exporter::renderToBuffer (wet, rate, len, true);
+    CHECK (wetRing.getNumSamples() > plainRing.getNumSamples() + (int) (0.5 * rate));
+    CHECK (wetRing.getNumSamples() < len + (int) (exporter::kMaxRingOutSeconds * rate));
+    CHECK (peakOf (wetRing, wetRing.getNumSamples() - 512, wetRing.getNumSamples()) < 1.0e-3f);
+}
+
 int main()
 {
     testLengths();
@@ -217,6 +262,7 @@ int main()
     testStarterIsReasonable();
     testWriteFiles();
     testLiveNotes();
+    testEffectsInExport();
 
     if (failures == 0)
         std::printf ("All export tests passed.\n");

@@ -5,6 +5,7 @@
 #include "engine/PatternExporter.h"
 #include "engine/SynthEngine.h"
 #include "project/Project.h"
+#include "ui/EffectsPanel.h"
 #include "ui/PatternEditor.h"
 #include "ui/SynthPanel.h"
 #include "ui/TransportBar.h"
@@ -14,8 +15,8 @@
 #include <atomic>
 #include <memory>
 
-// The main window's content: transport bar, the synth panel and the pattern
-// editor. It also owns the audio device and MIDI input.
+// The main window's content: transport bar, the synth panel, the effects and
+// the pattern editor. It also owns the audio device and MIDI input.
 //
 // The audio callback advances the sequencer, renders the synth with the notes
 // at exact frames, and meters the output.
@@ -91,6 +92,7 @@ private:
 
     TransportBar transport;
     SynthPanel synthPanel { engine };
+    EffectsPanel effectsPanel;
     PatternEditor patternEditor;
     int auditionNote = -1;
 

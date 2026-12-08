@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BassVoice.h"
+#include "Effects.h"
 #include "Mixer.h"
 #include "Sequencer.h"
 #include "SpscQueue.h"
@@ -9,7 +10,8 @@
 #include <atomic>
 
 // The bass voice, its sound settings, and the notes that play it: steps from
-// the sequencer, keys from MIDI input and the Preview button.
+// the sequencer, keys from MIDI input and the Preview button. The voice goes
+// through the effects (delay, then reverb) and then the output volume.
 //
 // Threads: the message thread edits the sound and the volume, and the MIDI
 // thread turns knobs with setParam (from MIDI CCs); both queue live notes;
@@ -40,6 +42,14 @@ public:
     float getVolumeDb() const { return volumeDb.load(); }
     void setVolumeDb (float db) { volumeDb.store (basssynth::clampVolumeDb (db)); }
 
+    // Delay and reverb. Changes are heard at once; the mixes glide.
+    basssynth::EffectsSettings getEffects() const;
+    void setEffects (const basssynth::EffectsSettings& effects);
+
+    // The tempo the delay time follows.
+    void setBpm (double bpm) { tempo.store (basssynth::clampBpm (bpm)); }
+    double getBpm() const { return tempo.load(); }
+
     // Preview: plays a note while the button (or a pattern cell) is held.
     void previewNoteOn (int note, bool accent);
     void previewNoteOff (int note);
@@ -60,6 +70,9 @@ public:
     bool isSounding() const { return sounding.load(); }
     int getSoundingNote() const { return soundingNote.load(); }
 
+    // True while the voice or the effects (echoes, reverb tail) make sound.
+    bool isRinging() const { return sounding.load() || effectsRinging.load(); }
+
     // --- Audio thread -------------------------------------------------------
 
     void prepare (double outputSampleRate);
@@ -79,19 +92,30 @@ private:
     void applyLive (const LiveNote& n) noexcept;
     void applyEvent (const basssynth::NoteEvent& e) noexcept;
     basssynth::SynthSound readSound() const noexcept;
+    basssynth::EffectsSettings readEffects() const noexcept;
 
     std::array<std::atomic<float>, basssynth::kNumParams> params;
     std::atomic<int> waveform { 0 };
     std::atomic<float> volumeDb { basssynth::kDefaultVolumeDb };
+    std::atomic<double> tempo { (double) basssynth::kDefaultBpm };
+
+    // Effect settings, one atomic each.
+    std::atomic<int> delayTime { 0 }, reverbType { 0 };
+    std::atomic<float> delayFeedback { 0 }, delayTone { 0 }, delayMix { 0 };
+    std::atomic<float> reverbSize { 0 }, reverbTone { 0 }, reverbMix { 0 };
+    std::atomic<bool> delayPingPong { false };
 
     basssynth::SpscQueue<LiveNote, 256> midiQueue, previewQueue;
     std::atomic<bool> pendingAllOff { false };
     std::atomic<bool> sounding { false };
     std::atomic<int> soundingNote { -1 };
+    std::atomic<bool> effectsRinging { false };
 
     // Audio thread only.
     basssynth::BassVoice voice;
     basssynth::GainRamp volume;
+    basssynth::EffectsChain effects;
+    std::array<float, basssynth::EffectsChain::kMaxBlock> blockL {}, blockR {};
     std::array<int, 16> held {}; // live keys held down, oldest first
     int numHeld = 0;
     int lastNote = -1;
