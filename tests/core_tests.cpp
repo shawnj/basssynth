@@ -301,13 +301,16 @@ static void testSequencerSwingAndTranspose()
     seq.setPlaying (true);
 
     const auto run = runSequencer (seq, 3 * 6000, 512);
-    // Step 1 is pushed half a step later, and its note ends right as the next pair starts.
+    // Step 1 is pushed half a step later. Each note's gate is half of the
+    // step as heard: the long first step's note lasts 4500 frames, the short
+    // second step's 1500, so the pair stays long-short rather than choppy.
     CHECK (run.events.size() == 6);
     if (run.events.size() == 6)
     {
+        CHECK (run.events[1].type == NoteEvent::Type::noteOff && run.frames[1] == 4500);
         CHECK (run.frames[2] == 9000);
         CHECK (run.events[2].note == 36 + 12 - 2);
-        CHECK (run.events[3].type == NoteEvent::Type::noteOff && run.frames[3] == 12000);
+        CHECK (run.events[3].type == NoteEvent::Type::noteOff && run.frames[3] == 10500);
         CHECK (run.events[4].type == NoteEvent::Type::noteOn && run.frames[4] == 12000);
     }
 

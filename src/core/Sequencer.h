@@ -33,7 +33,7 @@ struct NoteEvent
 // once per block.
 //
 // Each step with its gate on starts a note at the step and ends it halfway
-// through (the gate time). A step with slide keeps its note held into the
+// through (the gate time; with swing, halfway through the swung step). A step with slide keeps its note held into the
 // next step, so the next note glides in without a new attack; if the next
 // step is a rest, the note ends when the rest starts. A tied step starts no
 // note: the note before it stays held through it, so ties make longer notes.
@@ -141,8 +141,8 @@ public:
         };
 
         // Swing only ever delays a step, by at most half a step, and the gate
-        // ends half a step after that, so everything about step k happens in
-        // [k, k + 1) steps. Start one step early to catch the end of a note
+        // ends before the next step starts, so everything about step k happens
+        // in [k, k + 1.5) steps. Start one step early to catch the end of a note
         // from before the block. Events come out in time order: the start of
         // step k, its end, then step k + 1.
         auto k = static_cast<int64_t> (std::floor (blockStart / kStepBeats)) - 1;
@@ -154,7 +154,10 @@ public:
             const auto step = unpackStep (steps[static_cast<std::size_t> (index)].load());
             const auto next = unpackStep (steps[static_cast<std::size_t> ((k + 1) % numSteps)].load());
             const double start = swungStepBeat (k, swing);
-            const double end = start + kGateFraction * kStepBeats;
+            // The gate is a fraction of the step as it is actually heard: with
+            // swing the first step of a pair is longer and the second shorter,
+            // and the notes follow, which is what makes the long-short swing feel.
+            const double end = start + kGateFraction * (swungStepBeat (k + 1, swing) - start);
 
             if (start >= blockStart && start < blockEnd)
             {
