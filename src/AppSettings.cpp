@@ -5,6 +5,13 @@ namespace
 const juce::Identifier midiChannelKey { "midiChannel" };
 const juce::Identifier accentVelocityKey { "accentVelocity" };
 const juce::Identifier audioDeviceStateKey { "audioDeviceState" };
+
+// "midiCc.cutoff" and so on: the CC number a knob follows (-1 = none).
+juce::String knobCcKey (size_t slot)
+{
+    const auto param = basssynth::MidiMap::kKnobCcParams[slot];
+    return "midiCc." + juce::String (basssynth::paramSpecs()[(size_t) param].id);
+}
 } // namespace
 
 AppSettings::AppSettings()
@@ -41,6 +48,8 @@ basssynth::MidiMap AppSettings::getMidiMap() const
     map.channel = basssynth::clampMidiChannel (props().getIntValue (midiChannelKey.toString(), 0));
     map.accentVelocity = basssynth::clampAccentVelocity (
         props().getIntValue (accentVelocityKey.toString(), basssynth::MidiMap::kDefaultAccentVelocity));
+    for (size_t i = 0; i < map.knobCc.size(); ++i)
+        map.knobCc[i] = basssynth::clampCcNumber (props().getIntValue (knobCcKey (i), basssynth::MidiMap::kDefaultKnobCcs[i]));
     return map;
 }
 
@@ -48,6 +57,8 @@ void AppSettings::setMidiMap (const basssynth::MidiMap& map)
 {
     props().setValue (midiChannelKey.toString(), map.channel);
     props().setValue (accentVelocityKey.toString(), map.accentVelocity);
+    for (size_t i = 0; i < map.knobCc.size(); ++i)
+        props().setValue (knobCcKey (i), basssynth::clampCcNumber (map.knobCc[i]));
     props().saveIfNeeded();
 }
 

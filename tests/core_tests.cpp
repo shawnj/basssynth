@@ -556,6 +556,39 @@ static void testMixAndMidi()
     CHECK (clampAccentVelocity (0) == 1 && clampMidiChannel (20) == 16);
 }
 
+static void testMidiCcKnobs()
+{
+    const MidiMap map;
+    CHECK (map.knobCc[0] == 74 && map.knobCc[1] == 71 && map.knobCc[2] == 12 && map.knobCc[3] == 75);
+    CHECK (MidiMap::kKnobCcParams[0] == cutoff && MidiMap::kKnobCcParams[3] == decay);
+    CHECK (clampCcNumber (-5) == MidiMap::kNoCc && clampCcNumber (120) == MidiMap::kNoCc && clampCcNumber (119) == 119 && clampCcNumber (0) == 0);
+
+    const auto& cut = paramSpecs()[cutoff];
+    CHECK (near (ccToParamValue (cutoff, 0), cut.min, 1e-3));
+    CHECK (near (ccToParamValue (cutoff, 127), cut.max, 1e-2));
+    CHECK (near (ccToParamValue (cutoff, 300), cut.max, 1e-2)); // out of range clamps
+    // Log knob: the middle of the travel is the geometric mean (an even split in octaves).
+    const double mid = cut.min * std::pow (cut.max / cut.min, 64.0 / 127.0);
+    CHECK (near (ccToParamValue (cutoff, 64), mid, 1e-2));
+    // Linear knob: halfway is halfway.
+    CHECK (near (ccToParamValue (resonance, 0), 0.0));
+    CHECK (near (ccToParamValue (resonance, 127), 1.0, 1e-6));
+    CHECK (near (ccToParamValue (envMod, 64), 64.0 / 127.0, 1e-6));
+    // Every value lands inside the knob's range, and higher CC values never go down.
+    for (int i = 0; i < MidiMap::kNumKnobCcs; ++i)
+    {
+        const int p = MidiMap::kKnobCcParams[(size_t) i];
+        float last = -1.0e9f;
+        for (int v = 0; v <= 127; ++v)
+        {
+            const float x = ccToParamValue (p, v);
+            CHECK (x == clampParam (p, x));
+            CHECK (x >= last);
+            last = x;
+        }
+    }
+}
+
 static void testQueue()
 {
     SpscQueue<int, 4> q;
@@ -778,6 +811,7 @@ int main()
     testVoiceResonance();
     testParams();
     testMixAndMidi();
+    testMidiCcKnobs();
     testQueue();
     testExportLength();
     testEffectSettings();

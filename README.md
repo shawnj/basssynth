@@ -18,7 +18,8 @@ BassSynth is an original program. It is not affiliated with or endorsed by any m
 - MIDI input: keys play the synth directly, with accent above a velocity you choose. Hold one key and press another to slide to it.
 - **Delay** (tempo-synced, with Feedback, Tone, Mix and Ping-pong) and **Reverb** (Room, Hall, Plate, Spring or Gated, with Size, Tone and Mix) on the output. Both are off until you turn up their Mix, are saved in projects, and are heard in exports.
 - Export the current pattern to WAV or AIFF
-- A Settings window for the audio output device, sample rate, buffer size, MIDI input devices, MIDI channel and accent velocity
+- MIDI CC control of the Cutoff, Res, Env Mod and Decay knobs, with MIDI learn
+- A Settings window for the audio output device, sample rate, buffer size, MIDI input devices, MIDI channel, accent velocity and knob CCs
 
 ### How the voice works
 
@@ -56,6 +57,7 @@ Ideas for later versions:
 - **Play:** press **Play** or Space. Change the BPM at any time. **Steps** sets the pattern length (1 to 32), **Transpose** moves the whole pattern up or down, and **Swing** delays every second step (50% is straight, 66% a triplet feel). With swing, each note keeps half of its swung step, so the first note of a pair is long and the second short.
 - **Patterns:** the buttons 1 to 8 switch patterns, at once, even while playing. Patterns with notes in them have brighter numbers. **Clear** turns every step into a rest, **Random** makes up a new line, and **Copy** and **Paste** copy a pattern to another slot.
 - **MIDI:** play the synth from a keyboard or controller. In Settings, choose the channel (or Any) and the velocity at which a key plays accented (100 by default).
+- **Knob controllers:** turn Cutoff, Res, Env Mod and Decay from a MIDI controller. By default they follow CC 74, CC 71, CC 12 and CC 75 on the MIDI channel above. In Settings, under Knob controllers, pick another CC for a knob, or press Learn and move a control on your controller. The knobs on screen follow, and the moves are saved with the project like any knob change.
 - **Projects:** use **Project** > New, Open, Save or Save As, or press Cmd+N, Cmd+O, Cmd+S or Cmd+Shift+S. A project is a single `Name.basssynth` file (by default in `~/Music/BassSynth/Projects`). It saves the sound, effects, volume, all 8 patterns, which one is selected, swing and BPM. The last project reopens when you start the app. You can also drop a `.basssynth` file onto the window.
 - **Effects:** turn up **Mix** under Delay or Reverb to hear it. Pick the delay **Time** as a note length; it follows the BPM. Hover over a knob to see its value; double-click it for its default.
 - **Export:** click **Export** to render the current pattern (one cycle, or a set number of bars) to WAV or AIFF. One cycle loops seamlessly, though with delay or reverb on the file starts dry, without the tail of the cycle before it.

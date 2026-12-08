@@ -54,6 +54,7 @@ private:
 
     // MIDI thread
     void handleIncomingMidiMessage (juce::MidiInput* source, const juce::MidiMessage& message) override;
+    void handleController (int cc, int value);
 
     // Message thread
     void changeListenerCallback (juce::ChangeBroadcaster* source) override;
@@ -61,6 +62,8 @@ private:
 
     void openSettings();
     void updateMidiMap (const basssynth::MidiMap& map);
+    void startMidiLearn (int slot);
+    void finishMidiLearn (int slot);
     void pushPattern();
     void audition (int note, bool accent);
     void endAudition();
@@ -103,6 +106,10 @@ private:
     std::atomic<float> outputPeak { 0.0f };
     std::atomic<int> midiChannel { 0 };
     std::atomic<int> accentVelocity { basssynth::MidiMap::kDefaultAccentVelocity };
+    std::array<std::atomic<int>, basssynth::MidiMap::kNumKnobCcs> knobCc {};
+    std::atomic<int> learnSlot { -1 };    // knob waiting for MIDI learn, or -1
+    std::atomic<int> learnedSlot { -1 };  // knob that just learned a CC, for the message thread
+    std::atomic<bool> knobsMovedByMidi { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };
