@@ -46,7 +46,7 @@ private:
             setUsingNativeTitleBar (true);
             setContentOwned (new MainComponent(), true);
             setResizable (true, true);
-            setResizeLimits (980, 700, 4000, 3000); // the synth panel's row of knobs needs 980
+            setResizeLimits (980, 780, 4000, 3000); // the synth panel's row of knobs needs 980
             centreWithSize (getWidth(), getHeight());
             setVisible (true);
         }

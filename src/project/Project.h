@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BassVoice.h"
+#include "Effects.h"
 #include "Mixer.h"
 #include "Pattern.h"
 #include "Timing.h"
@@ -19,6 +20,7 @@ struct ProjectState
     double swing = basssynth::kStraightSwing; // percent, 50 (straight) .. 75
     basssynth::SynthSound sound;              // waveform and knobs
     float volumeDb = basssynth::kDefaultVolumeDb;
+    basssynth::EffectsSettings effects;       // delay and reverb
     std::array<basssynth::Pattern, basssynth::kNumPatterns> patterns;
     int currentPattern = 0;                   // 0 .. kNumPatterns - 1
 };

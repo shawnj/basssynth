@@ -29,8 +29,13 @@ MainComponent::MainComponent()
         if (! shouldPlay)
             engine.allNotesOff();
     };
-    transport.onBpmChanged = [this] (double bpm) { sequencer.setBpm (bpm); };
+    transport.onBpmChanged = [this] (double bpm)
+    {
+        sequencer.setBpm (bpm);
+        engine.setBpm (bpm); // the delay follows the tempo
+    };
     sequencer.setBpm (transport.getBpm());
+    engine.setBpm (transport.getBpm());
     addAndMakeVisible (transport);
 
     // Synth
@@ -42,6 +47,11 @@ MainComponent::MainComponent()
             endAudition();
     };
     addAndMakeVisible (synthPanel);
+
+    // Effects
+    effectsPanel.setSettings (engine.getEffects());
+    effectsPanel.onChange = [this] (const basssynth::EffectsSettings& fx) { engine.setEffects (fx); };
+    addAndMakeVisible (effectsPanel);
 
     // Pattern
     patternEditor.onPatternChanged = [this] { pushPattern(); };
@@ -73,7 +83,7 @@ MainComponent::MainComponent()
     deviceManager.addChangeListener (this);
 
     setWantsKeyboardFocus (true);
-    setSize (1100, 720);
+    setSize (1100, 800);
     startTimerHz (30);
 
     // Reopen the project from last time, if it still exists.
@@ -226,6 +236,7 @@ bool MainComponent::hasContent() const
     const auto current = captureProject();
     const ProjectState fresh;
     return ! (current.patterns == fresh.patterns) || ! (current.sound == fresh.sound)
+        || ! (current.effects == fresh.effects)
         || ! juce::approximatelyEqual (current.volumeDb, fresh.volumeDb)
         || ! juce::approximatelyEqual (current.swing, fresh.swing);
 }
@@ -280,6 +291,8 @@ void MainComponent::applyState (const ProjectState& state)
     engine.setSound (state.sound);
     engine.setVolumeDb (state.volumeDb);
     synthPanel.soundChanged();
+    engine.setEffects (state.effects);
+    effectsPanel.setSettings (state.effects);
 
     patternEditor.setPatterns (state.patterns, state.currentPattern);
     patternEditor.setSwing (state.swing);
@@ -287,6 +300,7 @@ void MainComponent::applyState (const ProjectState& state)
 
     transport.setBpm (state.bpm);
     sequencer.setBpm (state.bpm);
+    engine.setBpm (state.bpm);
 }
 
 void MainComponent::resetProject()
@@ -330,6 +344,7 @@ ProjectState MainComponent::captureProject() const
     state.swing = patternEditor.getSwing();
     state.sound = engine.getSound();
     state.volumeDb = engine.getVolumeDb();
+    state.effects = engine.getEffects();
     state.patterns = patternEditor.getPatterns();
     state.currentPattern = patternEditor.getCurrentIndex();
     return state;
@@ -444,6 +459,8 @@ void MainComponent::resized()
     area.removeFromTop (12);
     synthPanel.setBounds (area.removeFromTop (SynthPanel::preferredHeight));
     area.removeFromTop (12);
+    effectsPanel.setBounds (area.removeFromTop (EffectsPanel::preferredHeight));
+    area.removeFromTop (12);
     patternEditor.setBounds (area);
 }
 
@@ -525,6 +542,7 @@ exporter::Pattern MainComponent::capturePattern() const
     p.swing = patternEditor.getSwing();
     p.sound = engine.getSound();
     p.volumeDb = engine.getVolumeDb();
+    p.effects = engine.getEffects();
     p.pattern = patternEditor.getPattern();
     return p;
 }

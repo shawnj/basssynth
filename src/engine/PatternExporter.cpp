@@ -60,6 +60,8 @@ bool render (const Pattern& pattern, double sampleRate, int64_t lengthFrames, bo
 
     engine.setSound (pattern.sound);
     engine.setVolumeDb (pattern.volumeDb);
+    engine.setEffects (pattern.effects);
+    engine.setBpm (pattern.bpm);
     sequencer.setPattern (pattern.pattern);
     sequencer.setSwing (pattern.swing);
     sequencer.setBpm (pattern.bpm);
@@ -98,7 +100,8 @@ bool render (const Pattern& pattern, double sampleRate, int64_t lengthFrames, bo
 
     if (ringOut)
     {
-        // No new steps: end any held note and let it fade.
+        // No new steps: end any held note and let it, the echoes and the
+        // reverb tail fade.
         sequencer.setPlaying (false);
         engine.allNotesOff();
 
@@ -107,7 +110,7 @@ bool render (const Pattern& pattern, double sampleRate, int64_t lengthFrames, bo
         {
             if (! renderBlock ((int) std::min<int64_t> (blockSize, end - done), false))
                 return false;
-        } while (done < end && engine.isSounding());
+        } while (done < end && engine.isRinging());
     }
 
     return ! progress || progress (1.0);

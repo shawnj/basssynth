@@ -5,6 +5,7 @@
 SynthEngine::SynthEngine()
 {
     setSound ({});
+    setEffects ({});
 }
 
 basssynth::SynthSound SynthEngine::getSound() const
@@ -27,6 +28,40 @@ void SynthEngine::setSound (const basssynth::SynthSound& sound)
     waveform.store ((int) s.waveform);
     for (size_t i = 0; i < params.size(); ++i)
         params[i].store (s.params[i]);
+}
+
+basssynth::EffectsSettings SynthEngine::getEffects() const
+{
+    return readEffects();
+}
+
+basssynth::EffectsSettings SynthEngine::readEffects() const noexcept
+{
+    basssynth::EffectsSettings s;
+    s.delayTime = basssynth::toDelaySync (delayTime.load());
+    s.delayFeedback = delayFeedback.load();
+    s.delayTone = delayTone.load();
+    s.delayMix = delayMix.load();
+    s.delayPingPong = delayPingPong.load();
+    s.reverbType = basssynth::toReverbType (reverbType.load());
+    s.reverbSize = reverbSize.load();
+    s.reverbTone = reverbTone.load();
+    s.reverbMix = reverbMix.load();
+    return s;
+}
+
+void SynthEngine::setEffects (const basssynth::EffectsSettings& settings)
+{
+    const auto s = basssynth::clampEffects (settings);
+    delayTime.store ((int) s.delayTime);
+    delayFeedback.store (s.delayFeedback);
+    delayTone.store (s.delayTone);
+    delayMix.store (s.delayMix);
+    delayPingPong.store (s.delayPingPong);
+    reverbType.store ((int) s.reverbType);
+    reverbSize.store (s.reverbSize);
+    reverbTone.store (s.reverbTone);
+    reverbMix.store (s.reverbMix);
 }
 
 void SynthEngine::setParam (int index, float value)
@@ -67,6 +102,10 @@ void SynthEngine::prepare (double outputSampleRate)
     volume.prepare (outputSampleRate);
     volume.setTarget (basssynth::dbToGain (volumeDb.load()));
     volume.snap();
+    // Allocates the delay lines: safe here, before the audio callback starts.
+    effects.setSettings (readEffects(), tempo.load());
+    effects.prepare (outputSampleRate);
+    effects.clear();
     numHeld = 0;
 }
 
@@ -146,16 +185,33 @@ void SynthEngine::render (float* const* outputs, int numOutputs, int numFrames,
     while (midiQueue.pop (live))
         applyLive (live);
 
-    int next = 0;
-    for (int i = 0; i < numFrames; ++i)
-    {
-        while (next < numEvents && events[next].offset <= i)
-            applyEvent (events[next++]);
+    effects.setSettings (readEffects(), tempo.load());
 
-        const float sample = voice.process() * volume.next();
-        for (int ch = 0; ch < numOutputs; ++ch)
-            if (outputs[ch] != nullptr)
-                outputs[ch][i] += sample;
+    // In pieces the effects can take at once: the voice into a stereo pair,
+    // through the effects, then the volume.
+    int next = 0;
+    for (int start = 0; start < numFrames; start += basssynth::EffectsChain::kMaxBlock)
+    {
+        const int n = std::min (basssynth::EffectsChain::kMaxBlock, numFrames - start);
+        for (int i = 0; i < n; ++i)
+        {
+            while (next < numEvents && events[next].offset <= start + i)
+                applyEvent (events[next++]);
+
+            const float sample = voice.process();
+            blockL[(size_t) i] = sample;
+            blockR[(size_t) i] = sample;
+        }
+
+        effects.process (blockL.data(), blockR.data(), n);
+
+        for (int i = 0; i < n; ++i)
+        {
+            const float gain = volume.next();
+            for (int ch = 0; ch < numOutputs; ++ch)
+                if (outputs[ch] != nullptr)
+                    outputs[ch][start + i] += (ch % 2 == 0 ? blockL : blockR)[(size_t) i] * gain;
+        }
     }
 
     // Any events past the end of the block (should not happen) still apply.
@@ -165,4 +221,5 @@ void SynthEngine::render (float* const* outputs, int numOutputs, int numFrames,
     const bool on = voice.isSounding();
     sounding.store (on);
     soundingNote.store (on ? lastNote : -1);
+    effectsRinging.store (effects.isActive());
 }

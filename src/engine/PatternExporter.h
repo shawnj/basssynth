@@ -21,6 +21,7 @@ struct Pattern
     double swing = basssynth::kStraightSwing;
     basssynth::SynthSound sound;
     float volumeDb = basssynth::kDefaultVolumeDb;
+    basssynth::EffectsSettings effects;
     basssynth::Pattern pattern;
 
     // True if any step plays a note.
@@ -39,10 +40,10 @@ struct Options
     int bitDepth = 24;            // 16, 24, or 32-bit float (WAV only)
     double sampleRate = 48000.0;
     int bars = 0;                 // 0 = one pattern cycle, else 1..kMaxExportBars
-    bool ringOut = false;         // let the last note ring out past the end (not loopable)
+    bool ringOut = false;         // let the last note, echoes and reverb ring out past the end (not loopable)
 };
 
-constexpr double kMaxRingOutSeconds = 5.0;
+constexpr double kMaxRingOutSeconds = 10.0; // long enough for high delay feedback
 
 const char* extension (Format format) noexcept;
 juce::Array<int> bitDepthsFor (Format format);

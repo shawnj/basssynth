@@ -63,6 +63,7 @@ target_sources(BassSynth PRIVATE
     src/ui/SettingsComponent.cpp
     src/ui/TransportBar.cpp
     src/ui/SynthPanel.cpp
+    src/ui/EffectsPanel.cpp
     src/ui/PatternEditor.cpp)
 
 target_include_directories(BassSynth PRIVATE src)

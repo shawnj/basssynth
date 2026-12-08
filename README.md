@@ -16,6 +16,7 @@ BassSynth is an original program. It is not affiliated with or endorsed by any m
 - A step sequencer with 8 patterns of up to 32 sixteenth-note steps. Each step has a note (C to the C above), octave up or down, a rest or note, accent, slide and tie. Each pattern has its own length and transpose; swing applies to all of them.
 - **Random** makes up a new line in a minor pentatonic scale; **Copy** and **Paste** move patterns between slots
 - MIDI input: keys play the synth directly, with accent above a velocity you choose. Hold one key and press another to slide to it.
+- **Delay** (tempo-synced, with Feedback, Tone, Mix and Ping-pong) and **Reverb** (Room, Hall, Plate, Spring or Gated, with Size, Tone and Mix) on the output. Both are off until you turn up their Mix, are saved in projects, and are heard in exports.
 - Export the current pattern to WAV or AIFF
 - A Settings window for the audio output device, sample rate, buffer size, MIDI input devices, MIDI channel and accent velocity
 
@@ -31,6 +32,9 @@ BassSynth is an original program. It is not affiliated with or endorsed by any m
 | Slide | The pitch glides to the new note over **Slide** (10 to 300 ms) without restarting either envelope |
 | Tie | Keeps the gate open through the tied step, so the note and both envelopes carry on as one long note |
 | Drive | A soft-clipping overdrive after the amplifier |
+| Delay | Stereo echoes at a note length (1/32 to 1/2, with dotted and triplet values) that follows the BPM. Each echo passes a low-pass set by **Tone**, so repeats get darker. **Ping-pong** bounces them left and right. |
+| Reverb | A Freeverb-style reverb after the delay, so the echoes sit in the same space. The types and sound match DrumSynth's reverb. |
+| Volume | The output level, after the effects |
 
 ### Status
 
@@ -41,7 +45,6 @@ BassSynth is an original program. It is not affiliated with or endorsed by any m
 Ideas for later versions:
 
 - Pattern chaining (play 1, 1, 2, 3 in a row), and cueing the next pattern to start at the end of the current one
-- A tempo-synced delay and a reverb
 - Triplet steps
 - Pattern transpose from a MIDI keyboard while the pattern plays
 - MIDI clock sync, and MIDI output so the sequencer can play other synths
@@ -53,8 +56,9 @@ Ideas for later versions:
 - **Play:** press **Play** or Space. Change the BPM at any time. **Steps** sets the pattern length (1 to 32), **Transpose** moves the whole pattern up or down, and **Swing** delays every second step (50% is straight, 66% a triplet feel). With swing, each note keeps half of its swung step, so the first note of a pair is long and the second short.
 - **Patterns:** the buttons 1 to 8 switch patterns, at once, even while playing. Patterns with notes in them have brighter numbers. **Clear** turns every step into a rest, **Random** makes up a new line, and **Copy** and **Paste** copy a pattern to another slot.
 - **MIDI:** play the synth from a keyboard or controller. In Settings, choose the channel (or Any) and the velocity at which a key plays accented (100 by default).
-- **Projects:** use **Project** > New, Open, Save or Save As, or press Cmd+N, Cmd+O, Cmd+S or Cmd+Shift+S. A project is a single `Name.basssynth` file (by default in `~/Music/BassSynth/Projects`). It saves the sound, volume, all 8 patterns, which one is selected, swing and BPM. The last project reopens when you start the app. You can also drop a `.basssynth` file onto the window.
-- **Export:** click **Export** to render the current pattern (one cycle, or a set number of bars) to WAV or AIFF. One cycle loops seamlessly.
+- **Projects:** use **Project** > New, Open, Save or Save As, or press Cmd+N, Cmd+O, Cmd+S or Cmd+Shift+S. A project is a single `Name.basssynth` file (by default in `~/Music/BassSynth/Projects`). It saves the sound, effects, volume, all 8 patterns, which one is selected, swing and BPM. The last project reopens when you start the app. You can also drop a `.basssynth` file onto the window.
+- **Effects:** turn up **Mix** under Delay or Reverb to hear it. Pick the delay **Time** as a note length; it follows the BPM. Hover over a knob to see its value; double-click it for its default.
+- **Export:** click **Export** to render the current pattern (one cycle, or a set number of bars) to WAV or AIFF. One cycle loops seamlessly, though with delay or reverb on the file starts dry, without the tail of the cycle before it.
 
 ## Install a build
 
@@ -97,10 +101,10 @@ The engine core has no JUCE dependency, so its tests also build on their own: `c
 
 ```text
 src/core/     Engine code with no JUCE dependency, unit tested: the bass voice (BassVoice.h),
-              patterns, the sequencer, timing, MIDI settings, volume, export lengths
+              patterns, the sequencer, timing, MIDI settings, volume, delay and reverb (Effects.h), export lengths
 src/engine/   SynthEngine (the voice on the audio thread, with live MIDI notes) and the pattern exporter
 src/project/  Project save/load (.basssynth files)
-src/ui/       Transport bar, synth panel, pattern editor, Settings and Export windows
+src/ui/       Transport bar, synth panel, effects panel, pattern editor, Settings and Export windows
 src/          App entry point, main window, persistent settings
 tests/        Unit tests for src/core, export and engine tests, and project save/load tests
 assets/icon/  App icon: icon.svg source, icon-1024.png (used by the build), BassSynth.icns

@@ -76,6 +76,15 @@ static void testRoundTrip()
     state.patterns[7].length = 7;
     state.patterns[7].steps[20] = { 5, 1, false }; // past the length: kept anyway
     state.currentPattern = 2;
+    state.effects.delayTime = basssynth::DelaySync::d16d;
+    state.effects.delayFeedback = 0.6f;
+    state.effects.delayTone = 0.3f;
+    state.effects.delayMix = 0.45f;
+    state.effects.delayPingPong = true;
+    state.effects.reverbType = basssynth::ReverbType::plate;
+    state.effects.reverbSize = 0.9f;
+    state.effects.reverbTone = 0.2f;
+    state.effects.reverbMix = 0.35f;
 
     const auto file = scratch.getChildFile ("Song.basssynth");
     CHECK (project::save (state, file).isEmpty());
@@ -90,6 +99,7 @@ static void testRoundTrip()
     CHECK (loaded.sound == state.sound);
     CHECK (loaded.patterns == state.patterns);
     CHECK (loaded.currentPattern == 2);
+    CHECK (loaded.effects == state.effects);
 
     scratch.deleteRecursively();
 }
@@ -105,11 +115,15 @@ static void testDefaultsAndErrors()
     CHECK (project::load (minimal, state).isEmpty());
     CHECK (state.patterns[0] == basssynth::starterPattern());
     CHECK (state.sound == basssynth::SynthSound {});
+    // A project from before there were effects has them off.
+    CHECK (state.effects == basssynth::EffectsSettings {});
 
     // Out of range values are clamped.
     const auto wild = scratch.getChildFile ("Wild.basssynth");
     wild.replaceWithText (R"({"app": "BassSynth", "version": 1, "bpm": 9000, "swing": 3, "volumeDb": 50,
                               "currentPattern": 99, "sound": {"cutoff": 1e9, "resonance": -2, "waveform": "triangle"},
+                              "effects": {"delay": {"time": "1/7", "feedback": 3, "mix": "loud"},
+                                          "reverb": {"type": "cave", "size": 5, "mix": -1}},
                               "patterns": [{"length": 500, "transpose": -99, "steps": ["C", "Q", "G+ AS"]}]})");
     CHECK (project::load (wild, state).isEmpty());
     CHECK (juce::exactlyEqual (state.bpm, (double) basssynth::kMaxBpm));
@@ -118,6 +132,12 @@ static void testDefaultsAndErrors()
     CHECK (state.currentPattern == basssynth::kNumPatterns - 1);
     CHECK (juce::exactlyEqual (state.sound.params[basssynth::cutoff], basssynth::paramSpecs()[basssynth::cutoff].max));
     CHECK (juce::exactlyEqual (state.sound.params[basssynth::resonance], 0.0f));
+    CHECK (state.effects.delayTime == basssynth::EffectsSettings {}.delayTime);
+    CHECK (juce::exactlyEqual (state.effects.delayFeedback, basssynth::kMaxDelayFeedback));
+    CHECK (juce::exactlyEqual (state.effects.delayMix, 0.0f));
+    CHECK (state.effects.reverbType == basssynth::EffectsSettings {}.reverbType);
+    CHECK (juce::exactlyEqual (state.effects.reverbSize, 1.0f));
+    CHECK (juce::exactlyEqual (state.effects.reverbMix, 0.0f));
     CHECK (state.sound.waveform == basssynth::Waveform::saw);
     CHECK (state.patterns[0].length == basssynth::kMaxSteps);
     CHECK (state.patterns[0].transpose == basssynth::kMinTranspose);
