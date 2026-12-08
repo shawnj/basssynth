@@ -154,12 +154,61 @@ void MainComponent::handleIncomingMidiMessage (juce::MidiInput*, const juce::Mid
         engine.liveNoteOff (message.getNoteNumber());
     else if (message.isAllNotesOff() || message.isAllSoundOff())
         engine.allNotesOff();
+    else if (message.isController())
+        handleController (message.getControllerNumber(), message.getControllerValue());
+}
+
+void MainComponent::handleController (int cc, int value)
+{
+    if (cc > basssynth::MidiMap::kMaxKnobCc)
+        return; // a channel mode message
+
+    // MIDI learn: the first control moved goes to the knob waiting for one.
+    int slot = learnSlot.load();
+    if (slot >= 0 && learnSlot.compare_exchange_strong (slot, -1))
+    {
+        knobCc[(size_t) slot].store (cc);
+        learnedSlot.store (slot);
+    }
+
+    for (size_t i = 0; i < knobCc.size(); ++i)
+    {
+        if (knobCc[i].load() != cc)
+            continue;
+        const int param = basssynth::MidiMap::kKnobCcParams[i];
+        engine.setParam (param, basssynth::ccToParamValue (param, value));
+        knobsMovedByMidi.store (true);
+    }
 }
 
 void MainComponent::updateMidiMap (const basssynth::MidiMap& map)
 {
     midiChannel.store (map.channel);
     accentVelocity.store (map.accentVelocity);
+    for (size_t i = 0; i < knobCc.size(); ++i)
+        knobCc[i].store (basssynth::clampCcNumber (map.knobCc[i]));
+}
+
+void MainComponent::startMidiLearn (int slot)
+{
+    learnSlot.store (slot >= 0 && slot < basssynth::MidiMap::kNumKnobCcs ? slot : -1);
+}
+
+void MainComponent::finishMidiLearn (int slot)
+{
+    const int cc = knobCc[(size_t) slot].load();
+
+    // The Settings window shows the new CC and saves it; if it has closed, save here.
+    if (settingsWindow != nullptr)
+        if (auto* content = dynamic_cast<SettingsComponent*> (settingsWindow->getContentComponent()))
+        {
+            content->ccLearned (slot, cc);
+            return;
+        }
+
+    auto map = settings.getMidiMap();
+    map.knobCc[(size_t) slot] = cc;
+    settings.setMidiMap (map);
 }
 
 // ---------------------------------------------------------------------------
@@ -176,6 +225,17 @@ void MainComponent::timerCallback()
 {
     transport.setOutputLevel (outputPeak.exchange (0.0f));
     patternEditor.setPlayheadStep (sequencer.isPlaying() ? sequencer.stepAt (sequencer.getBeatPosition()) : -1);
+
+    // MIDI CCs turn knobs on the MIDI thread; move the knobs on screen to match.
+    if (knobsMovedByMidi.exchange (false))
+        synthPanel.paramsChanged();
+
+    if (const int slot = learnedSlot.exchange (-1); slot >= 0)
+        finishMidiLearn (slot);
+
+    // Learning only lasts while the Settings window is open.
+    if (settingsWindow == nullptr)
+        learnSlot.store (-1);
 }
 
 void MainComponent::audition (int note, bool accent)
@@ -203,6 +263,7 @@ void MainComponent::openSettings()
 
     auto content = std::make_unique<SettingsComponent> (deviceManager, settings);
     content->onMidiMapChanged = [this] (const basssynth::MidiMap& map) { updateMidiMap (map); };
+    content->onLearn = [this] (int slot) { startMidiLearn (slot); };
     content->setSize (SettingsComponent::preferredWidth, SettingsComponent::preferredHeight);
 
     juce::DialogWindow::LaunchOptions options;

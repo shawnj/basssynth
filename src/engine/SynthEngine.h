@@ -11,8 +11,9 @@
 // The bass voice, its sound settings, and the notes that play it: steps from
 // the sequencer, keys from MIDI input and the Preview button.
 //
-// Threads: the message thread edits the sound and the volume; the MIDI thread
-// and the message thread queue live notes; the audio thread renders.
+// Threads: the message thread edits the sound and the volume, and the MIDI
+// thread turns knobs with setParam (from MIDI CCs); both queue live notes;
+// the audio thread renders.
 // Everything shared is atomic or a lock-free queue, so nothing blocks and
 // nothing is allocated on the audio thread.
 class SynthEngine
@@ -28,6 +29,7 @@ public:
     void setSound (const basssynth::SynthSound& sound);
 
     float getParam (int index) const { return params[(size_t) index].load(); }
+    // Also called on the MIDI thread, when a controller turns a knob.
     void setParam (int index, float value);
 
     basssynth::Waveform getWaveform() const { return basssynth::toWaveform (waveform.load()); }

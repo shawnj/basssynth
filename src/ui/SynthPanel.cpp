@@ -156,6 +156,17 @@ void SynthPanel::soundChanged()
     updateKnobCaptions();
 }
 
+void SynthPanel::paramsChanged()
+{
+    for (int i = 0; i < basssynth::kNumParams; ++i)
+    {
+        auto& knob = knobs[(size_t) i];
+        if (! knob.isMouseButtonDown())
+            knob.setValue (engine.getParam (i), juce::dontSendNotification);
+    }
+    updateKnobCaptions();
+}
+
 void SynthPanel::resetSound()
 {
     const basssynth::SynthSound fresh;

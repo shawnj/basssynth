@@ -19,6 +19,9 @@ public:
 
     // Re-read every control from the engine (after a project loads).
     void soundChanged();
+    // Re-read the knobs from the engine after MIDI CCs moved them. A knob
+    // being dragged keeps following the mouse.
+    void paramsChanged();
 
     void paint (juce::Graphics& g) override;
     void resized() override;
