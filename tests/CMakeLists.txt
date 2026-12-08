@@ -1,0 +1,3 @@
+add_executable(basssynth_tests core_tests.cpp)
+target_link_libraries(basssynth_tests PRIVATE basssynth_core)
+add_test(NAME core_tests COMMAND basssynth_tests)

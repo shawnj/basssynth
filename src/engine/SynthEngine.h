@@ -1,0 +1,96 @@
+#pragma once
+
+#include "BassVoice.h"
+#include "Mixer.h"
+#include "Sequencer.h"
+#include "SpscQueue.h"
+
+#include <array>
+#include <atomic>
+
+// The bass voice, its sound settings, and the notes that play it: steps from
+// the sequencer, keys from MIDI input and the Preview button.
+//
+// Threads: the message thread edits the sound and the volume; the MIDI thread
+// and the message thread queue live notes; the audio thread renders.
+// Everything shared is atomic or a lock-free queue, so nothing blocks and
+// nothing is allocated on the audio thread.
+class SynthEngine
+{
+public:
+    SynthEngine();
+
+    // --- Message thread -----------------------------------------------------
+
+    // The waveform and knob values. Changes are heard at once: the voice reads
+    // them every block, and cutoff and resonance glide so moves do not click.
+    basssynth::SynthSound getSound() const;
+    void setSound (const basssynth::SynthSound& sound);
+
+    float getParam (int index) const { return params[(size_t) index].load(); }
+    void setParam (int index, float value);
+
+    basssynth::Waveform getWaveform() const { return basssynth::toWaveform (waveform.load()); }
+    void setWaveform (basssynth::Waveform w) { waveform.store ((int) w); }
+
+    // Output volume in dB (basssynth::kMinVolumeDb = silent). Changes glide
+    // over ~20 ms on the audio thread.
+    float getVolumeDb() const { return volumeDb.load(); }
+    void setVolumeDb (float db) { volumeDb.store (basssynth::clampVolumeDb (db)); }
+
+    // Preview: plays a note while the button (or a pattern cell) is held.
+    void previewNoteOn (int note, bool accent);
+    void previewNoteOff (int note);
+
+    // --- MIDI thread --------------------------------------------------------
+
+    // Keys play the voice directly: the newest held key sounds, and pressing
+    // a key while another is held slides to it.
+    void liveNoteOn (int note, bool accent);
+    void liveNoteOff (int note);
+
+    // --- Any thread ---------------------------------------------------------
+
+    // Ends any note at once (on Stop, or when a project opens).
+    void allNotesOff();
+
+    // True while the voice makes sound, and the MIDI note it plays (-1 when silent).
+    bool isSounding() const { return sounding.load(); }
+    int getSoundingNote() const { return soundingNote.load(); }
+
+    // --- Audio thread -------------------------------------------------------
+
+    void prepare (double outputSampleRate);
+    // Renders the voice into every output channel. events (in time order)
+    // start and end notes at exact frames inside the block, for the sequencer.
+    void render (float* const* outputs, int numOutputs, int numFrames,
+                 const basssynth::NoteEvent* events = nullptr, int numEvents = 0);
+
+private:
+    struct LiveNote
+    {
+        bool on = false;
+        int note = 0;
+        bool accent = false;
+    };
+
+    void applyLive (const LiveNote& n) noexcept;
+    void applyEvent (const basssynth::NoteEvent& e) noexcept;
+    basssynth::SynthSound readSound() const noexcept;
+
+    std::array<std::atomic<float>, basssynth::kNumParams> params;
+    std::atomic<int> waveform { 0 };
+    std::atomic<float> volumeDb { basssynth::kDefaultVolumeDb };
+
+    basssynth::SpscQueue<LiveNote, 256> midiQueue, previewQueue;
+    std::atomic<bool> pendingAllOff { false };
+    std::atomic<bool> sounding { false };
+    std::atomic<int> soundingNote { -1 };
+
+    // Audio thread only.
+    basssynth::BassVoice voice;
+    basssynth::GainRamp volume;
+    std::array<int, 16> held {}; // live keys held down, oldest first
+    int numHeld = 0;
+    int lastNote = -1;
+};
