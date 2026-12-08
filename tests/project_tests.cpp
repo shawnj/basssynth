@@ -1,0 +1,152 @@
+// Save/load round trip for project files.
+
+#include "project/Project.h"
+
+#include <cmath>
+#include <cstdio>
+
+static int failures = 0;
+
+#define CHECK(cond)                                                       \
+    do                                                                    \
+    {                                                                     \
+        if (! (cond))                                                     \
+        {                                                                 \
+            std::printf ("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); \
+            ++failures;                                                   \
+        }                                                                 \
+    } while (false)
+
+static juce::File scratchFolder (const char* prefix)
+{
+    auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                   .getChildFile (juce::String (prefix) + juce::String (juce::Random::getSystemRandom().nextInt64()));
+    dir.createDirectory();
+    return dir;
+}
+
+static void testStepText()
+{
+    using basssynth::Step;
+    CHECK (project::stepToText ({ 0, 0, true }) == "C");
+    CHECK (project::stepToText ({ 1, 1, true, true, false }) == "C#+ A");
+    CHECK (project::stepToText ({ 12, -1, true, true, true }) == "C'- AS");
+    CHECK (project::stepToText ({ 0, 0, false }) == "-");
+    CHECK (project::stepToText ({ 3, 1, false }) == "- D#+");
+
+    // Every step a rest can hold, and every gated step, comes back exactly.
+    for (int note = 0; note <= basssynth::kMaxNote; ++note)
+        for (int octave = -1; octave <= 1; ++octave)
+            for (int flags = 0; flags < 4; ++flags)
+            {
+                const Step played { note, octave, true, (flags & 1) != 0, (flags & 2) != 0 };
+                CHECK (project::stepFromText (project::stepToText (played)) == played);
+                const Step rest { note, octave, false };
+                CHECK (project::stepFromText (project::stepToText (rest)) == rest);
+            }
+
+    // Rubbish reads as an empty rest.
+    CHECK (project::stepFromText ("H#") == Step {});
+    CHECK (project::stepFromText ("") == Step {});
+    CHECK (project::stepFromText ("  g  as ") == (Step { 7, 0, true, true, true }));
+}
+
+static void testRoundTrip()
+{
+    const auto scratch = scratchFolder ("basssynth-project-test-");
+
+    ProjectState state;
+    state.bpm = 133.5;
+    state.swing = 62.0;
+    state.volumeDb = -4.5f;
+    state.sound.waveform = basssynth::Waveform::square;
+    state.sound.params[basssynth::cutoff] = 900.0f;
+    state.sound.params[basssynth::resonance] = 0.95f;
+    state.sound.params[basssynth::drive] = 0.4f;
+    state.patterns[2] = basssynth::randomPattern (42u, 24, -3);
+    state.patterns[7].length = 7;
+    state.patterns[7].steps[20] = { 5, 1, false }; // past the length: kept anyway
+    state.currentPattern = 2;
+
+    const auto file = scratch.getChildFile ("Song.basssynth");
+    CHECK (project::save (state, file).isEmpty());
+    CHECK (file.existsAsFile());
+
+    ProjectState loaded;
+    loaded.bpm = 1.0;
+    CHECK (project::load (file, loaded).isEmpty());
+    CHECK (std::abs (loaded.bpm - 133.5) < 1e-9);
+    CHECK (std::abs (loaded.swing - 62.0) < 1e-9);
+    CHECK (std::abs (loaded.volumeDb + 4.5f) < 1e-6f);
+    CHECK (loaded.sound == state.sound);
+    CHECK (loaded.patterns == state.patterns);
+    CHECK (loaded.currentPattern == 2);
+
+    scratch.deleteRecursively();
+}
+
+static void testDefaultsAndErrors()
+{
+    const auto scratch = scratchFolder ("basssynth-project-test-");
+
+    // A minimal file loads with defaults for everything missing.
+    const auto minimal = scratch.getChildFile ("Min.basssynth");
+    minimal.replaceWithText (R"({"app": "BassSynth", "version": 1})");
+    ProjectState state;
+    CHECK (project::load (minimal, state).isEmpty());
+    CHECK (state.patterns[0] == basssynth::starterPattern());
+    CHECK (state.sound == basssynth::SynthSound {});
+
+    // Out of range values are clamped.
+    const auto wild = scratch.getChildFile ("Wild.basssynth");
+    wild.replaceWithText (R"({"app": "BassSynth", "version": 1, "bpm": 9000, "swing": 3, "volumeDb": 50,
+                              "currentPattern": 99, "sound": {"cutoff": 1e9, "resonance": -2, "waveform": "triangle"},
+                              "patterns": [{"length": 500, "transpose": -99, "steps": ["C", "Q", "G+ AS"]}]})");
+    CHECK (project::load (wild, state).isEmpty());
+    CHECK (juce::exactlyEqual (state.bpm, (double) basssynth::kMaxBpm));
+    CHECK (juce::exactlyEqual (state.swing, basssynth::kStraightSwing));
+    CHECK (juce::exactlyEqual (state.volumeDb, basssynth::kMaxVolumeDb));
+    CHECK (state.currentPattern == basssynth::kNumPatterns - 1);
+    CHECK (juce::exactlyEqual (state.sound.params[basssynth::cutoff], basssynth::paramSpecs()[basssynth::cutoff].max));
+    CHECK (juce::exactlyEqual (state.sound.params[basssynth::resonance], 0.0f));
+    CHECK (state.sound.waveform == basssynth::Waveform::saw);
+    CHECK (state.patterns[0].length == basssynth::kMaxSteps);
+    CHECK (state.patterns[0].transpose == basssynth::kMinTranspose);
+    CHECK (state.patterns[0].steps[0] == (basssynth::Step { 0, 0, true }));
+    CHECK (state.patterns[0].steps[1] == basssynth::Step {});
+    CHECK (state.patterns[0].steps[2] == (basssynth::Step { 7, 1, true, true, true }));
+    CHECK (state.patterns[1].isEmpty()); // listed patterns replace the starter set
+
+    // Not a project, a newer project, junk, and a missing file all fail without touching state.
+    const ProjectState before = state;
+    const auto other = scratch.getChildFile ("Other.basssynth");
+    other.replaceWithText (R"({"app": "DrumSynth", "version": 1})");
+    CHECK (project::load (other, state).isNotEmpty());
+    const auto newer = scratch.getChildFile ("Newer.basssynth");
+    newer.replaceWithText (R"({"app": "BassSynth", "version": 99})");
+    CHECK (project::load (newer, state).isNotEmpty());
+    const auto junk = scratch.getChildFile ("Junk.basssynth");
+    junk.replaceWithText ("{ not json");
+    CHECK (project::load (junk, state).isNotEmpty());
+    CHECK (project::load (scratch.getChildFile ("Missing.basssynth"), state).isNotEmpty());
+    CHECK (state.patterns == before.patterns && juce::exactlyEqual (state.bpm, before.bpm));
+
+    // Saving onto a folder fails cleanly.
+    CHECK (project::save (state, scratch).isNotEmpty());
+
+    CHECK (project::withExtension (juce::File ("/tmp/a")).getFileName() == "a.basssynth");
+    CHECK (project::withExtension (juce::File ("/tmp/b.basssynth")).getFileName() == "b.basssynth");
+
+    scratch.deleteRecursively();
+}
+
+int main()
+{
+    testStepText();
+    testRoundTrip();
+    testDefaultsAndErrors();
+
+    if (failures == 0)
+        std::printf ("All project tests passed.\n");
+    return failures == 0 ? 0 : 1;
+}

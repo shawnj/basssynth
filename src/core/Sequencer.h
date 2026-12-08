@@ -1,0 +1,204 @@
+#pragma once
+
+#include "Pattern.h"
+#include "Timing.h"
+
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+
+namespace basssynth
+{
+
+// A note starting or ending inside an audio block.
+struct NoteEvent
+{
+    enum class Type
+    {
+        noteOn,
+        noteOff
+    };
+
+    int offset = 0;          // frame within the block
+    Type type = Type::noteOn;
+    int note = 0;            // MIDI note (note-on only)
+    bool accent = false;     // note-on only
+    bool legato = false;     // note-on only: glide from the held note without restarting the envelopes
+    int step = -1;           // pattern step, or -1 for a live note
+};
+
+// The pattern plus the musical clock. The UI writes the pattern through the
+// setters (atomics, safe from any thread); the audio thread calls advance()
+// once per block.
+//
+// Each step with its gate on starts a note at the step and ends it halfway
+// through (the gate time). A step with slide keeps its note held into the
+// next step, so the next note glides in without a new attack; if the next
+// step is a rest, the note ends when the rest starts.
+//
+// The clock runs in beats, not samples, so changing the BPM while playing
+// keeps the pattern in phase instead of jumping.
+class Sequencer
+{
+public:
+    static constexpr double kGateFraction = 0.5; // how much of a step a note sounds without slide
+
+    Sequencer()
+    {
+        for (auto& s : steps)
+            s.store (packStep ({}));
+    }
+
+    // --- Any thread ------------------------------------------------------
+
+    void setPattern (const Pattern& pattern) noexcept
+    {
+        const auto p = clampPattern (pattern);
+        for (std::size_t i = 0; i < steps.size(); ++i)
+            steps[i].store (packStep (p.steps[i]));
+        length.store (p.length);
+        transpose.store (p.transpose);
+    }
+
+    void setSwing (double swing) noexcept { swingAmount.store (clampSwing (swing)); }
+    double getSwing() const noexcept { return swingAmount.load(); }
+
+    void setBpm (double bpm) noexcept { tempo.store (clampBpm (bpm)); }
+    void setPlaying (bool shouldPlay) noexcept
+    {
+        if (shouldPlay)
+            resetRequested.store (true);
+        running.store (shouldPlay);
+    }
+
+    bool isPlaying() const noexcept { return running.load(); }
+
+    // Beats since Play, for the UI playhead.
+    double getBeatPosition() const noexcept { return beatPosition.load(); }
+
+    // Which step of the pattern is playing at a beat position (a swung step
+    // starts when it sounds, not on the straight grid).
+    int stepAt (double beats) const noexcept
+    {
+        const auto n = static_cast<int64_t> (length.load());
+        auto k = static_cast<int64_t> (std::floor (beats / kStepBeats));
+        if (beats < swungStepBeat (k, swingAmount.load()))
+            --k;
+        return static_cast<int> (((k % n) + n) % n);
+    }
+
+    // --- Audio thread ------------------------------------------------------
+
+    // Finds the note starts and ends inside the next numFrames frames, writes
+    // up to maxEvents of them (in time order) into events, and advances the
+    // clock. Returns the number of events written.
+    //
+    // An event at beat b fires in the block where blockStart <= b < blockEnd,
+    // so an event on a block boundary fires exactly once.
+    int advance (double sampleRate, int numFrames, NoteEvent* events, int maxEvents) noexcept
+    {
+        if (resetRequested.exchange (false))
+        {
+            anchorBeat = 0.0;
+            framesSinceAnchor = 0;
+            anchorBeatsPerFrame = 0.0;
+            gateHeld = false;
+        }
+
+        if (! running.load() || numFrames <= 0 || sampleRate <= 0.0)
+            return 0;
+
+        // Beat positions are computed from an integer frame count since the
+        // last tempo change, so rounding never accumulates block by block.
+        const double beatsPerFrame = tempo.load() / 60.0 / sampleRate;
+        if (std::abs (beatsPerFrame - anchorBeatsPerFrame) > 1.0e-15)
+        {
+            anchorBeat = beatAt (framesSinceAnchor);
+            framesSinceAnchor = 0;
+            anchorBeatsPerFrame = beatsPerFrame;
+        }
+
+        const double blockStart = beatAt (framesSinceAnchor);
+        const double blockEnd = beatAt (framesSinceAnchor + numFrames);
+        const auto numSteps = static_cast<int64_t> (length.load());
+        const int shift = transpose.load();
+        const double swing = swingAmount.load();
+        int count = 0;
+
+        auto frameFor = [&] (double at)
+        {
+            // The small epsilon absorbs rounding in the accumulated beat
+            // position, so an event due at frame 6000 lands on 6000, not 5999.
+            int offset = static_cast<int> (std::floor ((at - blockStart) / beatsPerFrame + 1.0e-6));
+            return offset < 0 ? 0 : (offset >= numFrames ? numFrames - 1 : offset);
+        };
+        auto emit = [&] (const NoteEvent& e)
+        {
+            if (count < maxEvents)
+                events[count++] = e;
+        };
+
+        // Swing only ever delays a step, by at most half a step, and the gate
+        // ends half a step after that, so everything about step k happens in
+        // [k, k + 1) steps. Start one step early to catch the end of a note
+        // from before the block. Events come out in time order: the start of
+        // step k, its end, then step k + 1.
+        auto k = static_cast<int64_t> (std::floor (blockStart / kStepBeats)) - 1;
+        if (k < 0) k = 0;
+
+        for (; static_cast<double> (k) * kStepBeats < blockEnd; ++k)
+        {
+            const int index = static_cast<int> (k % numSteps);
+            const auto step = unpackStep (steps[static_cast<std::size_t> (index)].load());
+            const double start = swungStepBeat (k, swing);
+            const double end = start + kGateFraction * kStepBeats;
+
+            if (start >= blockStart && start < blockEnd)
+            {
+                if (step.gate)
+                {
+                    // A note held by the previous step's slide glides into this one.
+                    emit ({ frameFor (start), NoteEvent::Type::noteOn, midiNoteFor (step, shift), step.accent, gateHeld, index });
+                    gateHeld = true;
+                }
+                else if (gateHeld)
+                {
+                    emit ({ frameFor (start), NoteEvent::Type::noteOff, 0, false, false, index });
+                    gateHeld = false;
+                }
+            }
+
+            if (end >= blockStart && end < blockEnd && gateHeld && ! (step.gate && step.slide))
+            {
+                emit ({ frameFor (end), NoteEvent::Type::noteOff, 0, false, false, index });
+                gateHeld = false;
+            }
+        }
+
+        framesSinceAnchor += numFrames;
+        beatPosition.store (blockEnd);
+        return count;
+    }
+
+private:
+    double beatAt (int64_t frames) const noexcept
+    {
+        return anchorBeat + static_cast<double> (frames) * anchorBeatsPerFrame;
+    }
+
+    std::array<std::atomic<uint32_t>, kMaxSteps> steps;
+    std::atomic<int> length { kDefaultSteps };
+    std::atomic<int> transpose { 0 };
+    std::atomic<double> swingAmount { kStraightSwing };
+    std::atomic<double> tempo { static_cast<double> (kDefaultBpm) };
+    std::atomic<bool> running { false }, resetRequested { false };
+    std::atomic<double> beatPosition { 0.0 };
+    // Audio thread only.
+    double anchorBeat = 0.0;
+    double anchorBeatsPerFrame = 0.0;
+    int64_t framesSinceAnchor = 0;
+    bool gateHeld = false;
+};
+
+} // namespace basssynth

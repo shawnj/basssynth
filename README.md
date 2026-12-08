@@ -1,1 +1,111 @@
-# basssynth
+# BassSynth
+
+A 303-inspired bass line synthesizer and step sequencer for Apple silicon Macs, built with C++20 and [JUCE](https://juce.com).
+
+It is a sibling of [DrumSynth](https://github.com/shawnj/drumsynth) and [Sampler](https://github.com/shawnj/sampler), and keeps their app shell, transport bar, settings, MIDI input, project files and export. The difference is the instrument: one monophonic voice with a resonant filter, driven by a pattern of notes with accent and slide.
+
+BassSynth is an original program. It is not affiliated with or endorsed by any maker of the hardware that inspired it.
+
+## Features
+
+- One voice: a saw or square oscillator into a resonant four-pole low-pass filter, swept by a decaying envelope, with an overdrive at the end
+- Knobs for **Tune**, **Cutoff**, **Res**, **Env Mod**, **Decay**, **Accent**, **Slide** and **Drive**, plus output **Volume**
+- **Accent:** accented steps are louder, and their filter sweep is brighter and snappier. Accents close together build on each other, so a run of accents gets more and more vocal, more so at high resonance.
+- **Slide:** a sliding step holds its note into the next step, and the pitch glides there without a new attack
+- A step sequencer with 8 patterns of up to 32 sixteenth-note steps. Each step has a note (C to the C above), octave up or down, a rest or note, accent and slide. Each pattern has its own length and transpose; swing applies to all of them.
+- **Random** makes up a new line in a minor pentatonic scale; **Copy** and **Paste** move patterns between slots
+- MIDI input: keys play the synth directly, with accent above a velocity you choose. Hold one key and press another to slide to it.
+- Export the current pattern to WAV or AIFF
+- A Settings window for the audio output device, sample rate, buffer size, MIDI input devices, MIDI channel and accent velocity
+
+### How the voice works
+
+| Part | What it does |
+| --- | --- |
+| Oscillator | Band-limited saw or square (polyBLEP), so high notes do not alias |
+| Filter | Four one-pole low-pass stages with feedback from the last stage (zero-delay feedback), softly saturated at the input. **Res** goes almost to self-oscillation. Like the original circuit, high resonance thins the low end. |
+| Filter envelope | Starts at full on every new note and decays over **Decay**. **Env Mod** sets how many octaves (up to 4.5) it opens the filter above **Cutoff**. Accented notes always decay in about 200 ms. |
+| Accent | Adds up to double the level and an extra sweep of the filter (up to 1.5 octaves, more with resonance) that charges on each accent and drains slowly |
+| Amplifier | Fast attack, holds while the gate is open, and fades in a few milliseconds when it closes. A note's gate is open for half a step unless it slides. |
+| Slide | The pitch glides to the new note over **Slide** (10 to 300 ms) without restarting either envelope |
+| Drive | A soft-clipping overdrive after the amplifier |
+
+### Status
+
+| Version | Scope | State |
+| --- | --- | --- |
+| v0.1 | App shell from DrumSynth, bass voice, pattern sequencer with accent and slide, 8 patterns, MIDI, projects, export, CI | In review |
+
+Ideas for later versions:
+
+- Pattern chaining (play 1, 1, 2, 3 in a row), and cueing the next pattern to start at the end of the current one
+- A tempo-synced delay and a reverb
+- Triplet steps
+- Pattern transpose from a MIDI keyboard while the pattern plays
+- MIDI clock sync, and MIDI output so the sequencer can play other synths
+
+## Using it
+
+- **Make a sound:** choose **Saw** or **Square** and turn the knobs. Hover over a knob to see its value; double-click it to go back to the default. **Reset** sets every knob back. Hold **Preview** to hear the pattern's root note.
+- **Write a line:** click a cell in the keyboard rows to set that step's note (the step turns on), click the lit cell again to make the step a rest, or drag to draw. The rows underneath switch a step's octave **Up** or **Down**, **Accent** and **Slide**. While the pattern is stopped, clicking a note plays it.
+- **Play:** press **Play** or Space. Change the BPM at any time. **Steps** sets the pattern length (1 to 32), **Transpose** moves the whole pattern up or down, and **Swing** delays every second step (50% is straight, 66% a triplet feel).
+- **Patterns:** the buttons 1 to 8 switch patterns, at once, even while playing. Patterns with notes in them have brighter numbers. **Clear** turns every step into a rest, **Random** makes up a new line, and **Copy** and **Paste** copy a pattern to another slot.
+- **MIDI:** play the synth from a keyboard or controller. In Settings, choose the channel (or Any) and the velocity at which a key plays accented (100 by default).
+- **Projects:** use **Project** > New, Open, Save or Save As, or press Cmd+N, Cmd+O, Cmd+S or Cmd+Shift+S. A project is a single `Name.basssynth` file (by default in `~/Music/BassSynth/Projects`). It saves the sound, volume, all 8 patterns, which one is selected, swing and BPM. The last project reopens when you start the app. You can also drop a `.basssynth` file onto the window.
+- **Export:** click **Export** to render the current pattern (one cycle, or a set number of bars) to WAV or AIFF. One cycle loops seamlessly.
+
+## Install a build
+
+Every push to `main` and every pull request builds a DMG. To download it, open the run under **Actions**. Pushing a version tag (for example `git tag v0.1.0 && git push --tags`) also attaches the DMG to a GitHub Release.
+
+The app is not signed with an Apple Developer ID, so macOS blocks it the first time you open it. After you drag it to Applications, use either of these to open it:
+
+- In Terminal, run `xattr -dr com.apple.quarantine /Applications/BassSynth.app` once. This also fixes an "app is damaged" message.
+- Or try to open the app once, then go to **System Settings > Privacy & Security** and click **Open Anyway** next to the message about BassSynth.
+
+## Build from source
+
+You need macOS 13 or later on Apple silicon, Xcode 15 or later (or the Command Line Tools), and CMake 3.25 or later (`brew install cmake`).
+
+```sh
+git clone https://github.com/shawnj/basssynth.git ~/repos/basssynth
+cd ~/repos/basssynth
+
+# Command-line build. The first configure downloads JUCE (about 1 minute).
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release -j
+open build/BassSynth_artefacts/Release/BassSynth.app
+
+# Run the unit tests
+ctest --test-dir build --output-on-failure
+```
+
+To debug in Xcode, generate an Xcode project instead:
+
+```sh
+cmake -S . -B build-xcode -G Xcode
+open build-xcode/BassSynth.xcodeproj
+```
+
+To use a local JUCE checkout instead of downloading one, add `-DJUCE_SOURCE_DIR=/path/to/JUCE` when you configure.
+
+The engine core has no JUCE dependency, so its tests also build on their own: `cmake -S . -B build-core -DBASSSYNTH_BUILD_APP=OFF && cmake --build build-core && ctest --test-dir build-core`.
+
+## Project layout
+
+```text
+src/core/     Engine code with no JUCE dependency, unit tested: the bass voice (BassVoice.h),
+              patterns, the sequencer, timing, MIDI settings, volume, export lengths
+src/engine/   SynthEngine (the voice on the audio thread, with live MIDI notes) and the pattern exporter
+src/project/  Project save/load (.basssynth files)
+src/ui/       Transport bar, synth panel, pattern editor, Settings and Export windows
+src/          App entry point, main window, persistent settings
+tests/        Unit tests for src/core, export and engine tests, and project save/load tests
+assets/icon/  App icon: icon.svg source, icon-1024.png (used by the build), BassSynth.icns
+tools/        make_icon.py regenerates the icon PNG and .icns from icon.svg
+.github/      CI: build, test and package a DMG on macos-15
+```
+
+## License
+
+This project is licensed under the GNU Affero General Public License v3, the same open-source license that JUCE is used under here. See [LICENSE](LICENSE).
