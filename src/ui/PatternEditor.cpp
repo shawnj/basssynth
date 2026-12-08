@@ -6,10 +6,11 @@ const juce::Colour noteColour { 0xffffa64d };
 const juce::Colour octaveColour { 0xff5ac8fa };
 const juce::Colour accentColour { 0xffff6b81 };
 const juce::Colour slideColour { 0xffc58cff };
+const juce::Colour tieColour { 0xff7ad67a };
 const juce::Colour playheadColour { 0xff4da3ff };
 
 const char* const rowNames[] { "C'", "B", "A#", "A", "G#", "G", "F#", "F", "E", "D#", "D", "C#", "C" };
-const char* const controlNames[] { "Up", "Down", "Accent", "Slide" };
+const char* const controlNames[] { "Up", "Down", "Accent", "Slide", "Tie" };
 
 bool isBlackKey (int note)
 {
@@ -328,17 +329,24 @@ void PatternEditor::StepGrid::paint (juce::Graphics& g)
         g.fillRect (col.withHeight ((float) getHeight()));
     }
 
+    // The note each step sounds: its own, or for a tied step the note it carries on.
+    auto soundingNote = [&pattern] (int step)
+    {
+        const int source = basssynth::noteSourceStep (pattern, step);
+        return source >= 0 ? pattern.steps[(size_t) source].note : -1;
+    };
+
     // Slides: a line from each sliding note to the next step's note.
-    for (int step = 0; step < pattern.length; ++step)
+    for (int step = 0; step + 1 < pattern.length; ++step)
     {
         const auto& s = pattern.steps[(size_t) step];
-        const int nextIndex = (step + 1) % pattern.length;
-        const auto& next = pattern.steps[(size_t) nextIndex];
-        if (! (s.gate && s.slide && next.gate) || nextIndex == 0)
+        const auto& next = pattern.steps[(size_t) step + 1];
+        const int fromNote = soundingNote (step), toNote = soundingNote (step + 1);
+        if (! s.slide || next.tie || ! next.gate || fromNote < 0 || toNote < 0)
             continue;
 
-        const auto from = cellBounds (step, rowForNote (s.note)).getCentre();
-        const auto to = cellBounds (step + 1, rowForNote (next.note)).getCentre();
+        const auto from = cellBounds (step, rowForNote (fromNote)).getCentre();
+        const auto to = cellBounds (step + 1, rowForNote (toNote)).getCentre();
         g.setColour (slideColour.withAlpha (0.8f));
         g.drawLine ({ from, to }, 2.5f);
     }
@@ -349,7 +357,17 @@ void PatternEditor::StepGrid::paint (juce::Graphics& g)
         const auto& s = pattern.steps[(size_t) step];
         const bool here = step == editor.playhead;
 
-        if (s.gate)
+        if (s.tie)
+        {
+            // A tied step stretches the note before it across this column.
+            if (const int note = soundingNote (step); note >= 0)
+            {
+                auto cell = cellBounds (step, rowForNote (note)).reduced (0.0f, 1.5f).withTrimmedRight (2.0f);
+                g.setColour (here ? noteColour.brighter (0.4f) : noteColour.darker (0.35f));
+                g.fillRect (cell.withTrimmedLeft (-2.0f));
+            }
+        }
+        else if (s.gate)
         {
             auto cell = cellBounds (step, rowForNote (s.note)).reduced (2.0f, 1.5f);
             g.setColour (here ? noteColour.brighter (0.4f) : (s.accent ? noteColour.brighter (0.15f) : noteColour.darker (0.1f)));
@@ -378,8 +396,9 @@ void PatternEditor::StepGrid::paint (juce::Graphics& g)
 
         drawSwitch (upRow, s.octave > 0, octaveColour, true);
         drawSwitch (downRow, s.octave < 0, octaveColour, true);
-        drawSwitch (accentRow, s.accent, accentColour, s.gate);
-        drawSwitch (slideRow, s.slide, slideColour, s.gate);
+        drawSwitch (accentRow, s.accent, accentColour, s.gate && ! s.tie);
+        drawSwitch (slideRow, s.slide, slideColour, s.isActive());
+        drawSwitch (tieRow, s.tie, tieColour, true);
     }
 }
 
@@ -391,8 +410,9 @@ void PatternEditor::StepGrid::apply (const Cell& c, bool first)
     if (mode == Mode::draw && c.noteRow >= 0)
     {
         const int note = noteForRow (c.noteRow);
-        changed = ! s.gate || s.note != note;
+        changed = ! s.gate || s.tie || s.note != note;
         s.gate = true;
+        s.tie = false;
         s.note = note;
 
         if ((changed || first) && editor.onAudition && (c.step != lastStep || note != lastNote))
@@ -401,8 +421,9 @@ void PatternEditor::StepGrid::apply (const Cell& c, bool first)
     }
     else if (mode == Mode::erase && c.noteRow >= 0)
     {
-        changed = s.gate;
+        changed = s.gate || s.tie;
         s.gate = false;
+        s.tie = false;
         s.accent = false;
         s.slide = false;
     }
@@ -413,8 +434,9 @@ void PatternEditor::StepGrid::apply (const Cell& c, bool first)
         {
             case upRow: if (toggleValue) s.octave = 1; else if (s.octave > 0) s.octave = 0; break;
             case downRow: if (toggleValue) s.octave = -1; else if (s.octave < 0) s.octave = 0; break;
-            case accentRow: if (s.gate) s.accent = toggleValue; break;
-            case slideRow: if (s.gate) s.slide = toggleValue; break;
+            case accentRow: if (s.gate && ! s.tie) s.accent = toggleValue; break;
+            case slideRow: if (s.isActive()) s.slide = toggleValue; break;
+            case tieRow: s.tie = toggleValue; break;
             default: break;
         }
         changed = ! (before == s);
@@ -437,8 +459,11 @@ void PatternEditor::StepGrid::mouseDown (const juce::MouseEvent& e)
 
     if (c.noteRow >= 0)
     {
-        // Clicking the lit note makes the step a rest; anywhere else sets the note.
-        mode = s.gate && s.note == noteForRow (c.noteRow) ? Mode::erase : Mode::draw;
+        // Clicking the lit note (or a tie's stretch of it) makes the step a
+        // rest; anywhere else sets the note.
+        const int source = basssynth::noteSourceStep (editor.getPattern(), c.step);
+        const bool lit = source >= 0 && editor.getPattern().steps[(size_t) source].note == noteForRow (c.noteRow);
+        mode = lit && s.isActive() ? Mode::erase : Mode::draw;
     }
     else if (c.controlRow >= 0)
     {
@@ -450,6 +475,7 @@ void PatternEditor::StepGrid::mouseDown (const juce::MouseEvent& e)
             case downRow: toggleValue = s.octave >= 0; break;
             case accentRow: toggleValue = ! s.accent; break;
             case slideRow: toggleValue = ! s.slide; break;
+            case tieRow: toggleValue = ! s.tie; break;
             default: break;
         }
     }

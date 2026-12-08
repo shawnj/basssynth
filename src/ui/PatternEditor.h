@@ -15,7 +15,8 @@
 // The grid's upper rows are a keyboard from C to the C above: click a cell to
 // set the step's note (and turn the step on), click the lit cell again to
 // make the step a rest, or drag to draw a line. The rows underneath switch
-// each step's octave up or down, accent and slide.
+// each step's octave up or down, accent, slide and tie (a tied step carries
+// on the note before it, for longer notes).
 class PatternEditor final : public juce::Component
 {
 public:
@@ -58,7 +59,7 @@ private:
         void mouseUp (const juce::MouseEvent& e) override;
 
         static constexpr int numNoteRows = basssynth::kMaxNote + 1;
-        enum ControlRow { upRow = 0, downRow, accentRow, slideRow, numControlRows };
+        enum ControlRow { upRow = 0, downRow, accentRow, slideRow, tieRow, numControlRows };
 
     private:
         struct Cell

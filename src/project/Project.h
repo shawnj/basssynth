@@ -41,7 +41,8 @@ juce::String load (const juce::File& file, ProjectState& state);
 juce::File withExtension (const juce::File& chosen);
 
 // Steps are saved as short text so the file stays readable:
-// "C#+ AS" is C sharp an octave up, accented, sliding; "-" is a rest.
+// "C#+ AS" is C sharp an octave up, accented, sliding; "-" is a rest; a tie
+// is "~" before what the step holds underneath it ("~ -", "~ G S").
 juce::String stepToText (const basssynth::Step& step);
 basssynth::Step stepFromText (const juce::String& text);
 } // namespace project

@@ -12,7 +12,8 @@ BassSynth is an original program. It is not affiliated with or endorsed by any m
 - Knobs for **Tune**, **Cutoff**, **Res**, **Env Mod**, **Decay**, **Accent**, **Slide** and **Drive**, plus output **Volume**
 - **Accent:** accented steps are louder, and their filter sweep is brighter and snappier. Accents close together build on each other, so a run of accents gets more and more vocal, more so at high resonance.
 - **Slide:** a sliding step holds its note into the next step, and the pitch glides there without a new attack
-- A step sequencer with 8 patterns of up to 32 sixteenth-note steps. Each step has a note (C to the C above), octave up or down, a rest or note, accent and slide. Each pattern has its own length and transpose; swing applies to all of them.
+- **Tie:** a tied step starts no note of its own; it carries on the note before it, so ties make longer notes. Ties and slides combine: tie a note over a few steps and slide out of the last one.
+- A step sequencer with 8 patterns of up to 32 sixteenth-note steps. Each step has a note (C to the C above), octave up or down, a rest or note, accent, slide and tie. Each pattern has its own length and transpose; swing applies to all of them.
 - **Random** makes up a new line in a minor pentatonic scale; **Copy** and **Paste** move patterns between slots
 - MIDI input: keys play the synth directly, with accent above a velocity you choose. Hold one key and press another to slide to it.
 - Export the current pattern to WAV or AIFF
@@ -28,13 +29,14 @@ BassSynth is an original program. It is not affiliated with or endorsed by any m
 | Accent | Adds up to double the level and an extra sweep of the filter (up to 1.5 octaves, more with resonance) that charges on each accent and drains slowly |
 | Amplifier | Fast attack, holds while the gate is open, and fades in a few milliseconds when it closes. A note's gate is open for half a step unless it slides. |
 | Slide | The pitch glides to the new note over **Slide** (10 to 300 ms) without restarting either envelope |
+| Tie | Keeps the gate open through the tied step, so the note and both envelopes carry on as one long note |
 | Drive | A soft-clipping overdrive after the amplifier |
 
 ### Status
 
 | Version | Scope | State |
 | --- | --- | --- |
-| v0.1 | App shell from DrumSynth, bass voice, pattern sequencer with accent and slide, 8 patterns, MIDI, projects, export, CI | In review |
+| v0.1 | App shell from DrumSynth, bass voice, pattern sequencer with accent, slide and tie, 8 patterns, MIDI, projects, export, CI | In review |
 
 Ideas for later versions:
 
@@ -47,7 +49,7 @@ Ideas for later versions:
 ## Using it
 
 - **Make a sound:** choose **Saw** or **Square** and turn the knobs. Hover over a knob to see its value; double-click it to go back to the default. **Reset** sets every knob back. Hold **Preview** to hear the pattern's root note.
-- **Write a line:** click a cell in the keyboard rows to set that step's note (the step turns on), click the lit cell again to make the step a rest, or drag to draw. The rows underneath switch a step's octave **Up** or **Down**, **Accent** and **Slide**. While the pattern is stopped, clicking a note plays it.
+- **Write a line:** click a cell in the keyboard rows to set that step's note (the step turns on), click the lit cell again to make the step a rest, or drag to draw. The rows underneath switch a step's octave **Up** or **Down**, **Accent**, **Slide** and **Tie**. A tied step shows as the note before it stretched across that step; drawing a note on it, or clicking the stretch, takes the tie off. While the pattern is stopped, clicking a note plays it.
 - **Play:** press **Play** or Space. Change the BPM at any time. **Steps** sets the pattern length (1 to 32), **Transpose** moves the whole pattern up or down, and **Swing** delays every second step (50% is straight, 66% a triplet feel).
 - **Patterns:** the buttons 1 to 8 switch patterns, at once, even while playing. Patterns with notes in them have brighter numbers. **Clear** turns every step into a rest, **Random** makes up a new line, and **Copy** and **Paste** copy a pattern to another slot.
 - **MIDI:** play the synth from a keyboard or controller. In Settings, choose the channel (or Any) and the velocity at which a key plays accented (100 by default).

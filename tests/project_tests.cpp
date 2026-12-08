@@ -33,6 +33,9 @@ static void testStepText()
     CHECK (project::stepToText ({ 12, -1, true, true, true }) == "C'- AS");
     CHECK (project::stepToText ({ 0, 0, false }) == "-");
     CHECK (project::stepToText ({ 3, 1, false }) == "- D#+");
+    CHECK (project::stepToText ({ 0, 0, false, false, false, true }) == "~ -");
+    CHECK (project::stepToText ({ 7, 0, true, true, true, true }) == "~ G AS");
+    CHECK (project::stepFromText ("~") == (Step { 0, 0, false, false, false, true }));
 
     // Every step a rest can hold, and every gated step, comes back exactly.
     for (int note = 0; note <= basssynth::kMaxNote; ++note)
@@ -43,6 +46,12 @@ static void testStepText()
                 CHECK (project::stepFromText (project::stepToText (played)) == played);
                 const Step rest { note, octave, false };
                 CHECK (project::stepFromText (project::stepToText (rest)) == rest);
+                auto tied = played;
+                tied.tie = true;
+                CHECK (project::stepFromText (project::stepToText (tied)) == tied);
+                auto tiedRest = rest;
+                tiedRest.tie = true;
+                CHECK (project::stepFromText (project::stepToText (tiedRest)) == tiedRest);
             }
 
     // Rubbish reads as an empty rest.

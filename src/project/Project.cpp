@@ -65,7 +65,14 @@ basssynth::Pattern varToPattern (const juce::var& v, const basssynth::Pattern& f
 
 juce::String stepToText (const basssynth::Step& step)
 {
-    const auto s = basssynth::clampStep (step);
+    auto s = basssynth::clampStep (step);
+    if (s.tie)
+    {
+        // A tie, then what the step holds underneath it: "~ -", "~ G AS".
+        s.tie = false;
+        return "~ " + stepToText (s);
+    }
+
     juce::String text = noteNames[s.note];
     if (s.octave > 0) text << "+";
     if (s.octave < 0) text << "-";
@@ -82,6 +89,13 @@ basssynth::Step stepFromText (const juce::String& raw)
 {
     basssynth::Step s;
     auto text = raw.trim();
+    if (text.startsWithChar ('~'))
+    {
+        auto tied = stepFromText (text.substring (1));
+        tied.tie = true;
+        return tied;
+    }
+
     if (text.startsWithChar ('-'))
     {
         // A rest, which may remember the note it had: "- D#+".

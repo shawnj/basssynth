@@ -53,9 +53,9 @@ static void testStepPacking()
 {
     for (int note = kMinNote; note <= kMaxNote; ++note)
         for (int octave = -1; octave <= 1; ++octave)
-            for (int flags = 0; flags < 8; ++flags)
+            for (int flags = 0; flags < 16; ++flags)
             {
-                const Step s { note, octave, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0 };
+                const Step s { note, octave, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0 };
                 CHECK (unpackStep (packStep (s)) == s);
             }
 
@@ -101,6 +101,8 @@ static void testPatterns()
             CHECK (s == Step {});
         if (! s.gate)
             CHECK (! s.accent && ! s.slide);
+        if (s.tie)
+            CHECK (i > 0 && a.steps[(size_t) i - 1].isActive());
     }
 
     Pattern wild;
@@ -218,6 +220,69 @@ static void testSequencerSlides()
     {
         CHECK (r2.frames[2] == 6000);
         CHECK (r2.frames[3] == 12000 && r2.events[3].legato);
+    }
+}
+
+static void testTies()
+{
+    // Which note a tied step carries on.
+    Pattern p;
+    p.length = 6;
+    p.steps[0] = { 3, 0, true };
+    p.steps[1].tie = true;
+    p.steps[2].tie = true;
+    p.steps[4].tie = true; // after a rest: silent
+    p.steps[5] = { 7, 0, true };
+    CHECK (noteSourceStep (p, 0) == 0);
+    CHECK (noteSourceStep (p, 2) == 0);
+    CHECK (noteSourceStep (p, 3) == -1);
+    CHECK (noteSourceStep (p, 4) == -1);
+    CHECK (noteSourceStep (p, 9) == -1);
+
+    Pattern wrap;
+    wrap.length = 3;
+    wrap.steps[0].tie = true;
+    wrap.steps[2] = { 5, 0, true };
+    CHECK (noteSourceStep (wrap, 0) == 2); // ties across the loop point
+
+    Pattern allTied;
+    allTied.length = 2;
+    allTied.steps[0].tie = allTied.steps[1].tie = true;
+    CHECK (noteSourceStep (allTied, 1) == -1);
+
+    // A note tied over two more steps lasts until halfway through the last tie,
+    // with no new note-on; a tie after a rest plays nothing.
+    Sequencer seq;
+    seq.setBpm (120.0);
+    seq.setPattern (p);
+    seq.setPlaying (true);
+    const auto run = runSequencer (seq, 6 * 6000, 333);
+    CHECK (run.events.size() == 4);
+    if (run.events.size() == 4)
+    {
+        CHECK (run.events[0].type == NoteEvent::Type::noteOn && run.frames[0] == 0 && run.events[0].note == 39);
+        CHECK (run.events[1].type == NoteEvent::Type::noteOff && run.frames[1] == 2 * 6000 + 3000);
+        CHECK (run.events[2].type == NoteEvent::Type::noteOn && run.frames[2] == 5 * 6000);
+        CHECK (run.events[3].type == NoteEvent::Type::noteOff && run.frames[3] == 5 * 6000 + 3000);
+    }
+
+    // A slide on a tied step glides into the next note.
+    Pattern slide;
+    slide.length = 3;
+    slide.steps[0] = { 0, 0, true };
+    slide.steps[1].tie = true;
+    slide.steps[1].slide = true;
+    slide.steps[2] = { 12, 0, true };
+    Sequencer seq2;
+    seq2.setBpm (120.0);
+    seq2.setPattern (slide);
+    seq2.setPlaying (true);
+    const auto r2 = runSequencer (seq2, 3 * 6000, 512);
+    CHECK (r2.events.size() == 3);
+    if (r2.events.size() == 3)
+    {
+        CHECK (r2.events[1].type == NoteEvent::Type::noteOn && r2.events[1].legato && r2.frames[1] == 12000);
+        CHECK (r2.events[2].type == NoteEvent::Type::noteOff && r2.frames[2] == 15000);
     }
 }
 
@@ -517,6 +582,7 @@ int main()
     testPatterns();
     testSequencerGates();
     testSequencerSlides();
+    testTies();
     testSequencerSwingAndTranspose();
     testSequencerStops();
     testVoiceBasics();

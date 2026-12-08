@@ -35,7 +35,8 @@ struct NoteEvent
 // Each step with its gate on starts a note at the step and ends it halfway
 // through (the gate time). A step with slide keeps its note held into the
 // next step, so the next note glides in without a new attack; if the next
-// step is a rest, the note ends when the rest starts.
+// step is a rest, the note ends when the rest starts. A tied step starts no
+// note: the note before it stays held through it, so ties make longer notes.
 //
 // The clock runs in beats, not samples, so changing the BPM while playing
 // keeps the pattern in phase instead of jumping.
@@ -151,12 +152,17 @@ public:
         {
             const int index = static_cast<int> (k % numSteps);
             const auto step = unpackStep (steps[static_cast<std::size_t> (index)].load());
+            const auto next = unpackStep (steps[static_cast<std::size_t> ((k + 1) % numSteps)].load());
             const double start = swungStepBeat (k, swing);
             const double end = start + kGateFraction * kStepBeats;
 
             if (start >= blockStart && start < blockEnd)
             {
-                if (step.gate)
+                if (step.tie)
+                {
+                    // Carries on whatever is held; after a rest it stays silent.
+                }
+                else if (step.gate)
                 {
                     // A note held by the previous step's slide glides into this one.
                     emit ({ frameFor (start), NoteEvent::Type::noteOn, midiNoteFor (step, shift), step.accent, gateHeld, index });
@@ -169,7 +175,9 @@ public:
                 }
             }
 
-            if (end >= blockStart && end < blockEnd && gateHeld && ! (step.gate && step.slide))
+            // The note is held past the gate time by a slide, or by a tie on the next step.
+            const bool holds = (step.isActive() && step.slide) || next.tie;
+            if (end >= blockStart && end < blockEnd && gateHeld && ! holds)
             {
                 emit ({ frameFor (end), NoteEvent::Type::noteOff, 0, false, false, index });
                 gateHeld = false;

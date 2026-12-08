@@ -15,6 +15,10 @@ namespace basssynth
 // - Slide: the note is held into the next step, and the pitch glides to the
 //   next step's note without restarting the envelopes. Slide into a rest
 //   simply holds the note until the rest starts.
+// - Tie: the step does not start a note of its own; it carries on the note
+//   before it, so a note tied over three steps lasts three steps. A tie after
+//   a rest is silent. The step keeps its own note, gate and accent, unused
+//   while the tie is on, so switching the tie off brings them back.
 
 constexpr int kMinSteps = 1;
 constexpr int kMaxSteps = 32;
@@ -47,6 +51,10 @@ struct Step
     bool gate = false;
     bool accent = false;
     bool slide = false;
+    bool tie = false;   // carry on the previous step's note instead of starting one
+
+    // True if the step sounds: it plays a note or ties one over.
+    constexpr bool isActive() const noexcept { return gate || tie; }
 
     constexpr bool operator== (const Step&) const = default;
 };
@@ -60,7 +68,7 @@ constexpr Step clampStep (Step s) noexcept
 
 // A step packed into one word, so the sequencer can hold a pattern in atomics
 // that the UI writes and the audio thread reads without locks.
-// Bits 0-3 note, 4-5 octave + 1, 6 gate, 7 accent, 8 slide.
+// Bits 0-3 note, 4-5 octave + 1, 6 gate, 7 accent, 8 slide, 9 tie.
 constexpr uint32_t packStep (Step s) noexcept
 {
     s = clampStep (s);
@@ -68,7 +76,8 @@ constexpr uint32_t packStep (Step s) noexcept
          | (static_cast<uint32_t> (s.octave + 1) << 4)
          | (s.gate ? 1u << 6 : 0u)
          | (s.accent ? 1u << 7 : 0u)
-         | (s.slide ? 1u << 8 : 0u);
+         | (s.slide ? 1u << 8 : 0u)
+         | (s.tie ? 1u << 9 : 0u);
 }
 
 constexpr Step unpackStep (uint32_t bits) noexcept
@@ -79,6 +88,7 @@ constexpr Step unpackStep (uint32_t bits) noexcept
     s.gate = (bits & (1u << 6)) != 0;
     s.accent = (bits & (1u << 7)) != 0;
     s.slide = (bits & (1u << 8)) != 0;
+    s.tie = (bits & (1u << 9)) != 0;
     return clampStep (s);
 }
 
@@ -110,6 +120,25 @@ struct Pattern
     constexpr bool isEmpty() const noexcept { return *this == Pattern {}; }
 };
 
+// The step whose note a step plays: itself if it starts a note, or for a tied
+// step the note it is tied to, following ties back (across the start of the
+// pattern too). -1 if the step is a rest or ties to a rest.
+constexpr int noteSourceStep (const Pattern& p, int step) noexcept
+{
+    const int n = clampSteps (p.length);
+    if (step < 0 || step >= n)
+        return -1;
+
+    for (int i = 0; i < n; ++i)
+    {
+        const auto& s = p.steps[static_cast<std::size_t> (step)];
+        if (! s.tie)
+            return s.gate ? step : -1;
+        step = step == 0 ? n - 1 : step - 1;
+    }
+    return -1; // every step is tied: nothing ever starts a note
+}
+
 constexpr Pattern clampPattern (Pattern p) noexcept
 {
     p.length = clampSteps (p.length);
@@ -120,15 +149,15 @@ constexpr Pattern clampPattern (Pattern p) noexcept
 }
 
 // The line a new project starts with in pattern 1, so Play makes a sound
-// straight away: a 16-step line in C minor with accents and slides.
+// straight away: a 16-step line in C minor with accents, slides and a tie.
 inline Pattern starterPattern() noexcept
 {
-    //                     note oct  gate   accent slide
+    //                     note oct  gate   accent slide  tie
     constexpr Step line[16] { { 0, 0, true, true, false },
                               { 0, 0, true, false, false },
                               { 12, 0, true, false, true },
                               { 10, 0, true, false, false },
-                              { 0, 0, false, false, false },
+                              { 0, 0, false, false, false, true },
                               { 3, 0, true, false, false },
                               { 0, 0, true, true, false },
                               { 7, 0, true, false, true },
@@ -179,6 +208,10 @@ inline Pattern randomPattern (uint32_t seed, int length, int transpose = 0) noex
         s.octave = oct < 12u ? 1 : (oct < 22u ? -1 : 0);
         s.accent = s.gate && chance (25);
         s.slide = s.gate && chance (20);
+
+        // Now and then a rest after a note becomes a tie, for a longer note.
+        if (! s.gate && i > 0 && p.steps[static_cast<std::size_t> (i - 1)].isActive() && chance (40))
+            s.tie = true;
     }
     return p;
 }
