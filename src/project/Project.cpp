@@ -88,6 +88,22 @@ juce::var patternToVar (const basssynth::Pattern& pattern)
     for (int i = 0; i <= last; ++i)
         steps.add (stepToText (p.steps[(size_t) i]));
     o->setProperty ("steps", steps);
+
+    // The cutoff lane, only if it has values: 0..127 per step, null for a
+    // step that holds the value before it. Trailing empty steps are left off.
+    int lastValue = basssynth::kMaxSteps - 1;
+    while (lastValue >= 0 && p.cutoffLane[(size_t) lastValue] == basssynth::kNoLaneValue)
+        --lastValue;
+    if (lastValue >= 0)
+    {
+        juce::Array<juce::var> lane;
+        for (int i = 0; i <= lastValue; ++i)
+        {
+            const int v = p.cutoffLane[(size_t) i];
+            lane.add (v == basssynth::kNoLaneValue ? juce::var() : juce::var (v));
+        }
+        o->setProperty ("cutoffLane", lane);
+    }
     return juce::var (o);
 }
 
@@ -102,6 +118,13 @@ basssynth::Pattern varToPattern (const juce::var& v, const basssynth::Pattern& f
     if (const auto* steps = v.getProperty ("steps", {}).getArray())
         for (int i = 0; i < basssynth::kMaxSteps && i < steps->size(); ++i)
             p.steps[(size_t) i] = stepFromText (steps->getReference (i).toString());
+    if (const auto* lane = v.getProperty ("cutoffLane", {}).getArray())
+        for (int i = 0; i < basssynth::kMaxSteps && i < lane->size(); ++i)
+        {
+            const auto& value = lane->getReference (i);
+            if (value.isInt() || value.isInt64() || value.isDouble())
+                p.cutoffLane[(size_t) i] = basssynth::clampLaneValue (juce::roundToInt ((double) value));
+        }
     return p;
 }
 } // namespace

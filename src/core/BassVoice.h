@@ -156,7 +156,7 @@ public:
     void setSound (const SynthSound& newSound) noexcept
     {
         sound = clampSound (newSound);
-        targetLogCutoff = std::log2 (static_cast<double> (sound.params[cutoff]));
+        updateCutoffTarget();
         targetRes = static_cast<double> (sound.params[resonance]);
         slideCoeff = onePole (static_cast<double> (sound.params[slideTime]) / 1000.0 / 3.0);
         decayCoeff = onePole (static_cast<double> (sound.params[decay]) / 4.6); // ~1% after Decay
@@ -164,6 +164,16 @@ public:
     }
 
     const SynthSound& getSound() const noexcept { return sound; }
+
+    // The cutoff lane: while hz > 0 it replaces the Cutoff knob, gliding
+    // there like a knob move. 0 (or less) hands the cutoff back to the knob.
+    void setCutoffOverride (double hz) noexcept
+    {
+        cutoffOverrideHz = hz > 0.0 ? hz : 0.0;
+        updateCutoffTarget();
+    }
+
+    double getCutoffOverride() const noexcept { return cutoffOverrideHz; }
 
     void snapParameters() noexcept
     {
@@ -302,6 +312,14 @@ public:
     }
 
 private:
+    void updateCutoffTarget() noexcept
+    {
+        const double hz = cutoffOverrideHz > 0.0 ? cutoffOverrideHz : static_cast<double> (sound.params[cutoff]);
+        targetLogCutoff = std::log2 (hz);
+    }
+
+    double cutoffOverrideHz = 0.0;
+
     double onePole (double seconds) const noexcept
     {
         return 1.0 - std::exp (-1.0 / std::max (1.0, seconds * sampleRate));

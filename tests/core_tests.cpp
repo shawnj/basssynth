@@ -118,8 +118,10 @@ static void testPatterns()
 
 struct Run
 {
-    std::vector<NoteEvent> events;
-    std::vector<int64_t> frames; // absolute frame of each event
+    std::vector<NoteEvent> events;  // note-ons and note-offs
+    std::vector<int64_t> frames;    // absolute frame of each event
+    std::vector<NoteEvent> cutoffs; // cutoff lane events
+    std::vector<int64_t> cutoffFrames;
 };
 
 // Runs the sequencer for a number of frames in blocks of a given size.
@@ -133,8 +135,9 @@ static Run runSequencer (Sequencer& seq, int64_t totalFrames, int blockSize)
         const int count = seq.advance (rate, n, events, 64);
         for (int i = 0; i < count; ++i)
         {
-            run.events.push_back (events[i]);
-            run.frames.push_back (done + events[i].offset);
+            const bool cutoff = events[i].type == NoteEvent::Type::cutoff;
+            (cutoff ? run.cutoffs : run.events).push_back (events[i]);
+            (cutoff ? run.cutoffFrames : run.frames).push_back (done + events[i].offset);
         }
     }
     return run;
@@ -515,6 +518,99 @@ static void testVoiceResonance()
     CHECK (std::isfinite (wet));
 }
 
+// --- Cutoff lane --------------------------------------------------------------
+
+static void testCutoffLane()
+{
+    Pattern p;
+    p.length = 8;
+    CHECK (! p.hasCutoffLane());
+    CHECK (Pattern {}.isEmpty());
+    for (int i = 0; i < 8; ++i)
+        CHECK (cutoffLaneValueAt (p, i) == kNoLaneValue);
+
+    // Empty steps hold the value before them, wrapping round the end.
+    p.cutoffLane[2] = 100;
+    p.cutoffLane[5] = 20;
+    CHECK (p.hasCutoffLane() && ! p.isEmpty());
+    CHECK (cutoffLaneValueAt (p, 0) == 20 && cutoffLaneValueAt (p, 1) == 20);
+    CHECK (cutoffLaneValueAt (p, 2) == 100 && cutoffLaneValueAt (p, 4) == 100);
+    CHECK (cutoffLaneValueAt (p, 5) == 20 && cutoffLaneValueAt (p, 7) == 20);
+    CHECK (cutoffLaneValueAt (p, 8) == kNoLaneValue); // past the length
+
+    // A value past the length does not count.
+    Pattern past;
+    past.length = 4;
+    past.cutoffLane[10] = 64;
+    CHECK (! past.hasCutoffLane() && cutoffLaneValueAt (past, 0) == kNoLaneValue);
+
+    Pattern wild;
+    wild.cutoffLane[0] = 500;
+    wild.cutoffLane[1] = -7;
+    wild = clampPattern (wild);
+    CHECK (wild.cutoffLane[0] == kMaxLaneValue && wild.cutoffLane[1] == kNoLaneValue);
+
+    // The sequencer sets the cutoff at the start of every step, before the
+    // step's note, so the note starts at the new cutoff.
+    Sequencer seq;
+    seq.setBpm (120.0);
+    p.steps[0] = { 0, 0, true };
+    p.steps[2] = { 3, 0, true };
+    seq.setPattern (p);
+    seq.setPlaying (true);
+    NoteEvent events[64];
+    int64_t done = 0;
+    std::vector<std::pair<int64_t, NoteEvent>> all;
+    for (; done < 8 * 6000; done += 512)
+    {
+        const int n = seq.advance (rate, (int) std::min<int64_t> (512, 8 * 6000 - done), events, 64);
+        for (int i = 0; i < n; ++i)
+            all.push_back ({ done + events[i].offset, events[i] });
+    }
+    std::vector<std::pair<int64_t, int>> cutoffs;
+    for (const auto& [frame, e] : all)
+        if (e.type == NoteEvent::Type::cutoff)
+            cutoffs.push_back ({ frame, e.value });
+    CHECK (cutoffs.size() == 8);
+    if (cutoffs.size() == 8)
+    {
+        for (size_t i = 0; i < 8; ++i)
+            CHECK (cutoffs[i].first == (int64_t) i * 6000 && cutoffs[i].second == cutoffLaneValueAt (p, (int) i));
+    }
+    CHECK (all.size() >= 2 && all[0].second.type == NoteEvent::Type::cutoff && all[1].second.type == NoteEvent::Type::noteOn);
+
+    // An empty lane hands the cutoff back to the knob on every step.
+    Pattern plain;
+    plain.length = 2;
+    Sequencer seq2;
+    seq2.setBpm (120.0);
+    seq2.setPattern (plain);
+    seq2.setPlaying (true);
+    const auto run = runSequencer (seq2, 2 * 6000, 512);
+    CHECK (run.cutoffs.size() == 2);
+    for (const auto& e : run.cutoffs)
+        CHECK (e.value == kNoLaneValue);
+
+    // The voice glides to the lane's cutoff and back to the knob's.
+    SynthSound s;
+    s.params[cutoff] = 400.0f;
+    s.params[envMod] = 0.0f;
+    s.params[accent] = 0.0f;
+    BassVoice v;
+    v.setSound (s);
+    v.prepare (rate);
+    v.noteOn (36, false, false);
+    renderVoice (v, 100);
+    CHECK (near (v.getCutoffHz(), 400.0, 1.0));
+    v.setCutoffOverride (ccToParamValue (cutoff, 127));
+    v.setSound (s); // the engine re-sends the knobs every block: the lane still wins
+    renderVoice (v, 4800);
+    CHECK (near (v.getCutoffHz(), paramSpecs()[cutoff].max, 10.0));
+    v.setCutoffOverride (0.0);
+    renderVoice (v, 4800);
+    CHECK (near (v.getCutoffHz(), 400.0, 1.0));
+}
+
 // --- Misc ---------------------------------------------------------------------
 
 static void testParams()
@@ -809,6 +905,7 @@ int main()
     testVoiceSlide();
     testVoiceEnvelopeAndAccent();
     testVoiceResonance();
+    testCutoffLane();
     testParams();
     testMixAndMidi();
     testMidiCcKnobs();

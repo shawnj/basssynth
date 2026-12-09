@@ -27,7 +27,10 @@ MainComponent::MainComponent()
         endAudition();
         sequencer.setPlaying (shouldPlay);
         if (! shouldPlay)
+        {
             engine.allNotesOff();
+            engine.releaseLaneCutoff(); // the Cutoff knob is in charge again
+        }
     };
     transport.onBpmChanged = [this] (double bpm)
     {
@@ -240,6 +243,9 @@ void MainComponent::timerCallback()
     if (knobsMovedByMidi.exchange (false))
         synthPanel.paramsChanged();
 
+    // While the pattern plays, its cutoff lane turns the Cutoff knob on screen.
+    synthPanel.setLaneCutoff (engine.getLaneCutoff());
+
     if (const int slot = learnedSlot.exchange (-1); slot >= 0)
         finishMidiLearn (slot);
 
@@ -348,6 +354,7 @@ void MainComponent::applyState (const ProjectState& state)
     sequencer.setPlaying (false);
     endAudition();
     engine.allNotesOff();
+    engine.releaseLaneCutoff();
 
     engine.setSound (state.sound);
     engine.setVolumeDb (state.volumeDb);

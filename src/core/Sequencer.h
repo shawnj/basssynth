@@ -11,13 +11,15 @@
 namespace basssynth
 {
 
-// A note starting or ending inside an audio block.
+// A note starting or ending inside an audio block, or the cutoff lane
+// setting the filter cutoff at the start of a step.
 struct NoteEvent
 {
     enum class Type
     {
         noteOn,
-        noteOff
+        noteOff,
+        cutoff      // value: the lane's value 0..127, or kNoLaneValue to hand back to the knob
     };
 
     int offset = 0;          // frame within the block
@@ -26,6 +28,7 @@ struct NoteEvent
     bool accent = false;     // note-on only
     bool legato = false;     // note-on only: glide from the held note without restarting the envelopes
     int step = -1;           // pattern step, or -1 for a live note
+    int value = kNoLaneValue; // cutoff only
 };
 
 // The pattern plus the musical clock. The UI writes the pattern through the
@@ -38,6 +41,10 @@ struct NoteEvent
 // step is a rest, the note ends when the rest starts. A tied step starts no
 // note: the note before it stays held through it, so ties make longer notes.
 //
+// At the start of every step the sequencer also says what the cutoff lane
+// wants (a cutoff event, before the step's note), so the lane is heard from
+// the first step and an empty lane hands the cutoff back to the knob.
+//
 // The clock runs in beats, not samples, so changing the BPM while playing
 // keeps the pattern in phase instead of jumping.
 class Sequencer
@@ -49,6 +56,8 @@ public:
     {
         for (auto& s : steps)
             s.store (packStep ({}));
+        for (auto& v : lane)
+            v.store (kNoLaneValue);
     }
 
     // --- Any thread ------------------------------------------------------
@@ -58,6 +67,9 @@ public:
         const auto p = clampPattern (pattern);
         for (std::size_t i = 0; i < steps.size(); ++i)
             steps[i].store (packStep (p.steps[i]));
+        // Store each step's value in force, so the audio thread need not search.
+        for (int i = 0; i < kMaxSteps; ++i)
+            lane[static_cast<std::size_t> (i)].store (cutoffLaneValueAt (p, i));
         length.store (p.length);
         transpose.store (p.transpose);
     }
@@ -161,6 +173,13 @@ public:
 
             if (start >= blockStart && start < blockEnd)
             {
+                NoteEvent automation;
+                automation.offset = frameFor (start);
+                automation.type = NoteEvent::Type::cutoff;
+                automation.step = index;
+                automation.value = lane[static_cast<std::size_t> (index)].load();
+                emit (automation);
+
                 if (step.tie)
                 {
                     // Carries on whatever is held; after a rest it stays silent.
@@ -199,6 +218,7 @@ private:
     }
 
     std::array<std::atomic<uint32_t>, kMaxSteps> steps;
+    std::array<std::atomic<int>, kMaxSteps> lane; // the cutoff value in force on each step
     std::atomic<int> length { kDefaultSteps };
     std::atomic<int> transpose { 0 };
     std::atomic<double> swingAmount { kStraightSwing };

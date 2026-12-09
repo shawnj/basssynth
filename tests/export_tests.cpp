@@ -253,6 +253,67 @@ static void testEffectsInExport()
     CHECK (peakOf (wetRing, wetRing.getNumSamples() - 512, wetRing.getNumSamples()) < 1.0e-3f);
 }
 
+static void testCutoffLaneInExport()
+{
+    // Every step plays the same note; the lane opens the filter on step 0 and
+    // shuts it on step 1, and steps 2 and 3 (empty) hold step 1's value.
+    exporter::Pattern p;
+    p.bpm = 120.0;
+    p.sound.params[basssynth::envMod] = 0.0f;
+    p.sound.params[basssynth::accent] = 0.0f;
+    p.pattern.length = 4;
+    for (int i = 0; i < 4; ++i)
+        p.pattern.steps[(size_t) i] = { 0, 1, true };
+
+    auto stepRms = [] (const juce::AudioBuffer<float>& b, int step)
+    {
+        // The second half of the gate: the cutoff glides like a knob move, so give it time to get there.
+        const int from = step * sixteenth + sixteenth / 4, to = step * sixteenth + sixteenth / 2;
+        double sum = 0.0;
+        for (int i = from; i < to; ++i)
+            sum += (double) b.getSample (0, i) * b.getSample (0, i);
+        return std::sqrt (sum / (to - from));
+    };
+
+    const auto plain = exporter::renderToBuffer (p, rate, 4 * sixteenth);
+
+    p.pattern.cutoffLane[0] = 127;
+    p.pattern.cutoffLane[1] = 0;
+    const auto withLane = exporter::renderToBuffer (p, rate, 4 * sixteenth);
+    CHECK (stepRms (withLane, 0) > 4.0 * stepRms (withLane, 1));
+    CHECK (stepRms (withLane, 1) < 0.5 * stepRms (plain, 1));
+    CHECK (stepRms (withLane, 2) < 0.5 * stepRms (plain, 2));
+    CHECK (stepRms (withLane, 3) < 0.5 * stepRms (plain, 3));
+
+    // With a lane, the Cutoff knob no longer matters, so the export is the
+    // same whatever the knob was at.
+    auto other = p;
+    other.sound.params[basssynth::cutoff] = 3000.0f;
+    const auto otherOut = exporter::renderToBuffer (other, rate, 4 * sixteenth);
+    bool same = true;
+    for (int i = 0; i < withLane.getNumSamples(); ++i)
+        same = same && std::abs (withLane.getSample (0, i) - otherOut.getSample (0, i)) < 1.0e-6f;
+    CHECK (same);
+
+    // The first pass starts from where the lane ends, as every repeat does, so
+    // a second pass sounds the same as the first and the file loops cleanly.
+    const auto twoPasses = exporter::renderToBuffer (p, rate, 8 * sixteenth);
+    for (int step = 0; step < 4; ++step)
+    {
+        const double first = stepRms (twoPasses, step), second = stepRms (twoPasses, step + 4);
+        CHECK (std::abs (first - second) < 0.1 * second + 1.0e-3);
+    }
+    // Including the start of step 0, while the filter glides open.
+    auto earlyRms = [&twoPasses] (int start)
+    {
+        double sum = 0.0;
+        for (int i = start + 100; i < start + 1000; ++i)
+            sum += (double) twoPasses.getSample (0, i) * twoPasses.getSample (0, i);
+        return std::sqrt (sum / 900.0);
+    };
+    CHECK (std::abs (earlyRms (0) - earlyRms (4 * sixteenth)) < 0.02 * earlyRms (4 * sixteenth));
+}
+
 int main()
 {
     testLengths();
@@ -263,6 +324,7 @@ int main()
     testWriteFiles();
     testLiveNotes();
     testEffectsInExport();
+    testCutoffLaneInExport();
 
     if (failures == 0)
         std::printf ("All export tests passed.\n");

@@ -7,6 +7,7 @@ const juce::Colour filterColour { 0xff5ac8fa };
 const juce::Colour accentColour { 0xffff6b81 };
 const juce::Colour slideColour { 0xffc58cff };
 const juce::Colour outColour { 0xff7ad67a };
+const juce::Colour laneColour { 0xffe6d45a }; // the pattern editor's cutoff lane
 
 juce::String formatHz (double hz)
 {
@@ -150,7 +151,8 @@ void SynthPanel::soundChanged()
     (sound.waveform == basssynth::Waveform::square ? squareButton : sawButton).setToggleState (true, juce::dontSendNotification);
 
     for (int i = 0; i < basssynth::kNumParams; ++i)
-        knobs[(size_t) i].setValue (sound.params[(size_t) i], juce::dontSendNotification);
+        if (i != basssynth::cutoff || laneHz <= 0.0f)
+            knobs[(size_t) i].setValue (sound.params[(size_t) i], juce::dontSendNotification);
     volumeKnob.setValue (engine.getVolumeDb(), juce::dontSendNotification);
 
     updateKnobCaptions();
@@ -161,10 +163,33 @@ void SynthPanel::paramsChanged()
     for (int i = 0; i < basssynth::kNumParams; ++i)
     {
         auto& knob = knobs[(size_t) i];
-        if (! knob.isMouseButtonDown())
+        const bool laneHasIt = i == basssynth::cutoff && laneHz > 0.0f;
+        if (! knob.isMouseButtonDown() && ! laneHasIt)
             knob.setValue (engine.getParam (i), juce::dontSendNotification);
     }
     updateKnobCaptions();
+}
+
+void SynthPanel::setLaneCutoff (float hz)
+{
+    hz = hz > 0.0f ? hz : -1.0f;
+    auto& knob = knobs[(size_t) basssynth::cutoff];
+    const bool wasDriving = laneHz > 0.0f;
+    if ((hz > 0.0f) != wasDriving)
+        knob.setColour (juce::Slider::rotarySliderFillColourId, hz > 0.0f ? laneColour : colourFor (basssynth::cutoff));
+
+    // Called every UI tick: also puts the knob back on the lane after a drag.
+    const bool changed = std::abs (hz - laneHz) > 1.0e-3f;
+    laneHz = hz;
+    if (! knob.isMouseButtonDown() && (changed || hz > 0.0f))
+    {
+        const auto shown = hz > 0.0f ? (double) hz : (double) engine.getParam (basssynth::cutoff);
+        if (std::abs (knob.getValue() - shown) > 1.0e-6)
+        {
+            knob.setValue (shown, juce::dontSendNotification);
+            updateKnobCaptions();
+        }
+    }
 }
 
 void SynthPanel::resetSound()

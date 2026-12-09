@@ -17,6 +17,11 @@
 // make the step a rest, or drag to draw a line. The rows underneath switch
 // each step's octave up or down, accent, slide and tie (a tied step carries
 // on the note before it, for longer notes).
+//
+// Under those is the cutoff lane, one bar per step: click or drag to set the
+// Cutoff for each step (the bar's height is the knob's travel, 0..127 like
+// CC 74), right-click or Alt-drag to empty steps. An empty step holds the
+// value before it; with the lane empty the Cutoff knob is in charge.
 class PatternEditor final : public juce::Component
 {
 public:
@@ -57,9 +62,12 @@ private:
         void mouseDown (const juce::MouseEvent& e) override;
         void mouseDrag (const juce::MouseEvent& e) override;
         void mouseUp (const juce::MouseEvent& e) override;
+        void mouseMove (const juce::MouseEvent& e) override;
+        void mouseExit (const juce::MouseEvent& e) override;
 
         static constexpr int numNoteRows = basssynth::kMaxNote + 1;
         enum ControlRow { upRow = 0, downRow, accentRow, slideRow, tieRow, numControlRows };
+        static constexpr float laneRows = 3.0f; // the cutoff lane's height, in rows
 
     private:
         struct Cell
@@ -67,6 +75,7 @@ private:
             int step = -1;
             int noteRow = -1;    // 0 = top (C'), or -1
             int controlRow = -1; // ControlRow, or -1
+            int laneValue = -1;  // 0..127 where the pointer is in the cutoff lane, or -1
         };
 
         Cell cellAt (juce::Point<int> p) const;
@@ -75,14 +84,19 @@ private:
         float labelWidth() const { return 44.0f; }
         float rowHeight() const;
         float controlTop() const;
+        juce::Rectangle<float> laneBounds() const; // the lane, right of the labels
+        juce::Rectangle<float> laneCell (int step) const;
+        void drawLane (juce::Graphics& g);
+        bool setLaneSteps (int from, int fromValue, int to, int toValue); // true if anything changed
 
         void apply (const Cell& c, bool first);
 
         PatternEditor& editor;
-        enum class Mode { none, draw, erase, toggle } mode = Mode::none;
+        enum class Mode { none, draw, erase, toggle, laneDraw, laneErase } mode = Mode::none;
         int toggleRow = -1;
         bool toggleValue = false;
-        int lastStep = -1, lastNote = -1;
+        int lastStep = -1, lastNote = -1, lastLaneValue = -1;
+        int hoverLaneStep = -1;
     };
 
     basssynth::Pattern& edit() { return patterns[(size_t) current]; }
