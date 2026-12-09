@@ -910,6 +910,121 @@ static void testReverbTail()
     CHECK (! chain.isActive());
 }
 
+static void testEffectsDoNotClip()
+{
+    // The soft ceiling: untouched below the knee, smooth and never past 1.
+    CHECK (softClip (0.5f) == 0.5f && softClip (-kSoftClipKnee) == -kSoftClipKnee);
+    CHECK (softClip (10.0f) <= 1.0f && softClip (10.0f) > 0.99f && softClip (-10.0f) >= -1.0f);
+    CHECK (near (softClip (kSoftClipKnee + 1.0e-4f), kSoftClipKnee + 1.0e-4f, 1.0e-6));
+    float last = 0.0f;
+    bool rising = true;
+    for (int i = 0; i <= 400; ++i)
+    {
+        const float y = softClip ((float) i * 0.01f);
+        rising = rising && y >= last;
+        last = y;
+    }
+    CHECK (rising);
+
+    // A loud bass-like signal (saw at 0.8) through every reverb type at full
+    // Mix and long Size, with the delay at full Mix too, stays within 0 dBFS.
+    for (int t = 0; t < kNumReverbTypes; ++t)
+    {
+        EffectsSettings fx;
+        fx.reverbType = (ReverbType) t;
+        fx.reverbMix = 1.0f;
+        fx.reverbSize = 1.0f;
+        fx.delayMix = 1.0f;
+        fx.delayFeedback = kMaxDelayFeedback;
+        EffectsChain chain;
+        chain.setSettings (fx, 125.0);
+        chain.prepare (rate);
+
+        float peak = 0.0f;
+        std::vector<float> l (EffectsChain::kMaxBlock), r (EffectsChain::kMaxBlock);
+        int phase = 0;
+        for (int block = 0; block < 400; ++block)
+        {
+            for (int i = 0; i < EffectsChain::kMaxBlock; ++i, ++phase)
+                l[(size_t) i] = r[(size_t) i] = 0.8f * (2.0f * (float) (phase % 436) / 436.0f - 1.0f);
+            chain.process (l.data(), r.data(), EffectsChain::kMaxBlock);
+            for (int i = 0; i < EffectsChain::kMaxBlock; ++i)
+                peak = std::max ({ peak, std::abs (l[(size_t) i]), std::abs (r[(size_t) i]) });
+        }
+        CHECK (peak <= 1.0f);
+        CHECK (peak > 0.5f);
+    }
+
+    // A held bass at 0.6 through each reverb at full Mix and Size, no delay:
+    // the reverb must not pile up into the ceiling (it used to, and sounded
+    // distorted, at high Size).
+    for (int t = 0; t < kNumReverbTypes; ++t)
+    {
+        EffectsSettings fx;
+        fx.reverbType = (ReverbType) t;
+        fx.reverbMix = 1.0f;
+        fx.reverbSize = 1.0f;
+        EffectsChain chain;
+        chain.setSettings (fx, 125.0);
+        chain.prepare (rate);
+
+        int above = 0, total = 0, phase = 0;
+        std::vector<float> l (EffectsChain::kMaxBlock), r (EffectsChain::kMaxBlock);
+        for (int block = 0; block < 1000; ++block)
+        {
+            for (int i = 0; i < EffectsChain::kMaxBlock; ++i, ++phase)
+                l[(size_t) i] = r[(size_t) i] = 0.6f * (2.0f * (float) (phase % 436) / 436.0f - 1.0f);
+            chain.process (l.data(), r.data(), EffectsChain::kMaxBlock);
+            for (int i = 0; i < EffectsChain::kMaxBlock; ++i, ++total)
+                above += std::abs (l[(size_t) i]) > kSoftClipKnee ? 1 : 0;
+        }
+        std::printf ("  %s: %.2f%% above the knee\n", reverbTypeSpec ((ReverbType) t).name, 100.0 * above / total);
+        CHECK (above < total / 200); // under 0.5%
+    }
+}
+
+// Seconds until a bass-like burst through the reverb falls 60 dB (in 10 ms windows).
+static double decaySeconds (ReverbType type, float size)
+{
+    Reverb reverb;
+    reverb.prepare (rate);
+    reverb.setParameters (type, size, 0.5f);
+    const int n = (int) (rate * 10.0), window = 480;
+    std::vector<float> l ((size_t) n, 0.0f), r ((size_t) n, 0.0f);
+    for (int i = 0; i < 4800; ++i)
+        l[(size_t) i] = r[(size_t) i] = (float) (i % 436) / 218.0f - 1.0f;
+    for (int s = 0; s < n; s += 256)
+        reverb.process (l.data() + s, r.data() + s, std::min (256, n - s));
+
+    std::vector<double> energy;
+    for (int s = 0; s + window <= n; s += window)
+    {
+        double e = 0.0;
+        for (int i = s; i < s + window; ++i)
+            e += (double) l[(size_t) i] * l[(size_t) i];
+        energy.push_back (e);
+    }
+    const auto peakAt = (size_t) (std::max_element (energy.begin(), energy.end()) - energy.begin());
+    for (size_t i = peakAt; i < energy.size(); ++i)
+        if (energy[i] < energy[peakAt] * 1.0e-6)
+            return (double) (i - peakAt) * 0.01;
+    return 10.0;
+}
+
+static void testReverbDecayTimes()
+{
+    // Size lengthens every type except Gated, whose gate does the cutting.
+    for (auto type : { ReverbType::room, ReverbType::hall, ReverbType::plate, ReverbType::spring })
+        CHECK (decaySeconds (type, 0.0f) < decaySeconds (type, 0.5f) && decaySeconds (type, 0.5f) < decaySeconds (type, 1.0f));
+
+    // Long enough to hear on a sustained bass line at the default Size.
+    CHECK (decaySeconds (ReverbType::hall, 0.5f) > 2.0);
+    CHECK (decaySeconds (ReverbType::plate, 0.5f) > 1.8);
+    CHECK (decaySeconds (ReverbType::room, 0.5f) < 1.0);
+    // Within the export's ring-out time at full Size.
+    CHECK (decaySeconds (ReverbType::hall, 1.0f) < 8.0);
+}
+
 int main()
 {
     testTiming();
@@ -937,6 +1052,8 @@ int main()
     testDelayEchoes();
     testPingPong();
     testReverbTail();
+    testEffectsDoNotClip();
+    testReverbDecayTimes();
 
     if (failures == 0)
         std::printf ("All core tests passed.\n");
