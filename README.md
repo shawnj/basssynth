@@ -35,7 +35,7 @@ BassSynth is an original program. It is not affiliated with or endorsed by any m
 | Tie | Keeps the gate open through the tied step, so the note and both envelopes carry on as one long note |
 | Drive | A soft-clipping overdrive after the amplifier |
 | Delay | Stereo echoes at a note length (1/32 to 1/2, with dotted and triplet values) that follows the BPM. Each echo passes a low-pass set by **Tone**, so repeats get darker. **Ping-pong** bounces them left and right. |
-| Reverb | A Freeverb-style reverb after the delay, so the echoes sit in the same space. The types and sound match DrumSynth's reverb. |
+| Reverb | A Freeverb-style reverb after the delay, so the echoes sit in the same space. The types and sound match DrumSynth's reverb. As **Mix** goes up the dry sound dips a little, so full Mix stays about as loud as the dry bass. While either effect is on, a soft ceiling bends any peaks over 0 dBFS instead of clipping them. |
 | Volume | The output level, after the effects |
 
 ### Status

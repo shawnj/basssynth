@@ -647,12 +647,37 @@ private:
     bool pingPong = false;
 };
 
+// How loud the reverb comes back at full Mix, and how far the dry sound dips
+// under it then. The reverb rings over every following note, so added at full
+// level on top of a full-level dry bass it went well past 0 dBFS and clipped
+// (heard as crackle). These keep full Mix at about the dry level.
+constexpr float kReverbReturn = 0.55f;
+constexpr float kReverbDryDip = 0.3f;
+
+// Above this the chain's output bends smoothly towards 1.0 (0 dBFS) instead
+// of clipping hard. Below it the signal is untouched.
+constexpr float kSoftClipKnee = 0.8f;
+
+// A smooth ceiling: unchanged up to the knee, then a tanh curve that meets it
+// with the same slope and never passes 1.
+inline float softClip (float x) noexcept
+{
+    const float a = std::abs (x);
+    if (a <= kSoftClipKnee)
+        return x;
+    const float range = 1.0f - kSoftClipKnee;
+    const float y = kSoftClipKnee + range * std::tanh ((a - kSoftClipKnee) / range);
+    return x < 0.0f ? -y : y;
+}
+
 // --- The chain -------------------------------------------------------------------
 
 // Delay, then reverb, on the voice's output. Each effect is added on top of
-// the dry sound (which always passes at full level), so both Mix knobs at 0
-// leave the sound exactly as it was. The reverb hears the echoes too, so they
-// sit in the same space.
+// the dry sound, so both Mix knobs at 0 leave the sound exactly as it was.
+// The reverb hears the echoes too, so they sit in the same space. As reverb
+// Mix goes up the dry sound dips a little, and while either effect is on the
+// output passes a soft ceiling (softClip), so a loud mix bends instead of
+// clipping.
 //
 // prepare() allocates; process() is for the audio thread and does neither
 // allocate nor lock.
@@ -735,8 +760,9 @@ public:
             for (int i = 0; i < numFrames; ++i)
             {
                 const auto g = static_cast<float> (reverbMix.next());
-                left[i] += wetL[(std::size_t) i] * g;
-                right[i] += wetR[(std::size_t) i] * g;
+                const float dry = 1.0f - kReverbDryDip * g, wet = kReverbReturn * g;
+                left[i] = left[i] * dry + wetL[(std::size_t) i] * wet;
+                right[i] = right[i] * dry + wetR[(std::size_t) i] * wet;
             }
         }
         else if (reverb.isActive())
@@ -744,6 +770,13 @@ public:
             // Turned off: drop what is left, so turning it up later starts clean.
             reverb.clear();
         }
+
+        if (delayOn || reverbOn)
+            for (int i = 0; i < numFrames; ++i)
+            {
+                left[i] = softClip (left[i]);
+                right[i] = softClip (right[i]);
+            }
     }
 
     const EffectsSettings& getSettings() const noexcept { return settings; }

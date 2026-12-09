@@ -910,6 +910,52 @@ static void testReverbTail()
     CHECK (! chain.isActive());
 }
 
+static void testEffectsDoNotClip()
+{
+    // The soft ceiling: untouched below the knee, smooth and never past 1.
+    CHECK (softClip (0.5f) == 0.5f && softClip (-kSoftClipKnee) == -kSoftClipKnee);
+    CHECK (softClip (10.0f) <= 1.0f && softClip (10.0f) > 0.99f && softClip (-10.0f) >= -1.0f);
+    CHECK (near (softClip (kSoftClipKnee + 1.0e-4f), kSoftClipKnee + 1.0e-4f, 1.0e-6));
+    float last = 0.0f;
+    bool rising = true;
+    for (int i = 0; i <= 400; ++i)
+    {
+        const float y = softClip ((float) i * 0.01f);
+        rising = rising && y >= last;
+        last = y;
+    }
+    CHECK (rising);
+
+    // A loud bass-like signal (saw at 0.8) through every reverb type at full
+    // Mix and long Size, with the delay at full Mix too, stays within 0 dBFS.
+    for (int t = 0; t < kNumReverbTypes; ++t)
+    {
+        EffectsSettings fx;
+        fx.reverbType = (ReverbType) t;
+        fx.reverbMix = 1.0f;
+        fx.reverbSize = 1.0f;
+        fx.delayMix = 1.0f;
+        fx.delayFeedback = kMaxDelayFeedback;
+        EffectsChain chain;
+        chain.setSettings (fx, 125.0);
+        chain.prepare (rate);
+
+        float peak = 0.0f;
+        std::vector<float> l (EffectsChain::kMaxBlock), r (EffectsChain::kMaxBlock);
+        int phase = 0;
+        for (int block = 0; block < 400; ++block)
+        {
+            for (int i = 0; i < EffectsChain::kMaxBlock; ++i, ++phase)
+                l[(size_t) i] = r[(size_t) i] = 0.8f * (2.0f * (float) (phase % 436) / 436.0f - 1.0f);
+            chain.process (l.data(), r.data(), EffectsChain::kMaxBlock);
+            for (int i = 0; i < EffectsChain::kMaxBlock; ++i)
+                peak = std::max ({ peak, std::abs (l[(size_t) i]), std::abs (r[(size_t) i]) });
+        }
+        CHECK (peak <= 1.0f);
+        CHECK (peak > 0.5f);
+    }
+}
+
 int main()
 {
     testTiming();
@@ -937,6 +983,7 @@ int main()
     testDelayEchoes();
     testPingPong();
     testReverbTail();
+    testEffectsDoNotClip();
 
     if (failures == 0)
         std::printf ("All core tests passed.\n");
