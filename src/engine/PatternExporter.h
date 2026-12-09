@@ -11,7 +11,7 @@
 //
 // Export renders with its own SynthEngine and Sequencer, fed from a snapshot
 // of the live state, so it runs on a worker thread while the app keeps
-// playing, and it sounds exactly like playback.
+// playing, and it sounds exactly like playback, cutoff lane included.
 namespace exporter
 {
 // The pattern and sound as they are when Export is pressed.

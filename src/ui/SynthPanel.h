@@ -22,6 +22,11 @@ public:
     // Re-read the knobs from the engine after MIDI CCs moved them. A knob
     // being dragged keeps following the mouse.
     void paramsChanged();
+    // The cutoff the pattern's cutoff lane is playing, in Hz, or a negative
+    // number when the knob is in charge. While the lane plays, the Cutoff knob
+    // follows it on screen in the lane's colour; dragging it still sets the
+    // knob's own value, which is heard again when the lane lets go.
+    void setLaneCutoff (float hz);
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -44,6 +49,7 @@ private:
     juce::TextButton sawButton { "Saw" }, squareButton { "Square" };
     juce::TextButton previewButton { "Preview" };
     bool previewHeld = false;
+    float laneHz = -1.0f;
     juce::TextButton resetButton { "Reset" };
 
     KnobLook knobLook; // declared before the knobs so it outlives them

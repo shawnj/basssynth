@@ -75,6 +75,10 @@ static void testRoundTrip()
     state.patterns[2] = basssynth::randomPattern (42u, 24, -3);
     state.patterns[7].length = 7;
     state.patterns[7].steps[20] = { 5, 1, false }; // past the length: kept anyway
+    state.patterns[2].cutoffLane[0] = 0;
+    state.patterns[2].cutoffLane[3] = 127;
+    state.patterns[2].cutoffLane[23] = 64;
+    state.patterns[7].cutoffLane[30] = 12; // past the length: kept anyway
     state.currentPattern = 2;
     state.effects.delayTime = basssynth::DelaySync::d16d;
     state.effects.delayFeedback = 0.6f;
@@ -169,9 +173,47 @@ static void testDefaultsAndErrors()
     scratch.deleteRecursively();
 }
 
+static void testCutoffLaneFile()
+{
+    const auto scratch = scratchFolder ("basssynth-lane-test-");
+    const auto file = scratch.getChildFile ("Lane.basssynth");
+
+    ProjectState state;
+    state.patterns[0].cutoffLane[1] = 90;
+    state.patterns[0].cutoffLane[4] = 30;
+    state.patterns[0].cutoffSmooth = 60;
+    CHECK (project::save (state, file).isEmpty());
+
+    // Saved as numbers with null for held steps, trailing empty steps left off;
+    // a pattern with no lane saves none.
+    const auto json = juce::JSON::parse (file.loadFileAsString());
+    const auto lane = json["patterns"][0]["cutoffLane"];
+    CHECK (lane.isArray() && lane.size() == 5);
+    if (lane.size() == 5)
+        CHECK (lane[0].isVoid() && (int) lane[1] == 90 && lane[3].isVoid() && (int) lane[4] == 30);
+    CHECK (! json["patterns"][1].hasProperty ("cutoffLane"));
+    CHECK ((int) json["patterns"][0]["cutoffSmooth"] == 60 && ! json["patterns"][1].hasProperty ("cutoffSmooth"));
+
+    ProjectState loaded;
+    CHECK (project::load (file, loaded).isEmpty());
+    CHECK (loaded.patterns == state.patterns);
+
+    // Projects from before the lane load with it empty; bad values are cleaned up.
+    file.replaceWithText (R"({"app":"BassSynth","version":1,"patterns":[{"length":4,"steps":["C"]},)"
+                          R"({"length":4,"steps":["C"],"cutoffLane":[300,"x",-4,null,12.6]}]})");
+    CHECK (project::load (file, loaded).isEmpty());
+    CHECK (loaded.patterns[0].cutoffLane == basssynth::emptyLane());
+    const auto& l = loaded.patterns[1].cutoffLane;
+    CHECK (l[0] == 127 && l[1] == basssynth::kNoLaneValue && l[2] == basssynth::kNoLaneValue
+           && l[3] == basssynth::kNoLaneValue && l[4] == 13 && l[5] == basssynth::kNoLaneValue);
+
+    scratch.deleteRecursively();
+}
+
 int main()
 {
     testStepText();
+    testCutoffLaneFile();
     testRoundTrip();
     testDefaultsAndErrors();
 

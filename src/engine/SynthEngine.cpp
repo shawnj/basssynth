@@ -107,6 +107,9 @@ void SynthEngine::prepare (double outputSampleRate)
     effects.prepare (outputSampleRate);
     effects.clear();
     numHeld = 0;
+    voice.setCutoffOverride (0.0);
+    voice.snapParameters();
+    laneCutoff.store (-1.0f);
 }
 
 void SynthEngine::applyLive (const LiveNote& n) noexcept
@@ -155,7 +158,15 @@ void SynthEngine::applyLive (const LiveNote& n) noexcept
 
 void SynthEngine::applyEvent (const basssynth::NoteEvent& e) noexcept
 {
-    if (e.type == basssynth::NoteEvent::Type::noteOn)
+    if (e.type == basssynth::NoteEvent::Type::cutoff)
+    {
+        const double hz = e.value == basssynth::kNoLaneValue
+                              ? 0.0
+                              : (double) basssynth::ccToParamValue (basssynth::cutoff, e.value);
+        voice.setCutoffOverride (hz, e.rampFrames);
+        laneCutoff.store (hz > 0.0 ? (float) hz : -1.0f);
+    }
+    else if (e.type == basssynth::NoteEvent::Type::noteOn)
     {
         voice.noteOn (e.note, e.accent, e.legato);
         lastNote = e.note;
@@ -171,6 +182,12 @@ void SynthEngine::render (float* const* outputs, int numOutputs, int numFrames,
 {
     voice.setSound (readSound());
     volume.setTarget (basssynth::dbToGain (volumeDb.load()));
+
+    if (pendingLaneRelease.exchange (false))
+    {
+        voice.setCutoffOverride (0.0);
+        laneCutoff.store (-1.0f);
+    }
 
     if (pendingAllOff.exchange (false))
     {

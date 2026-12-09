@@ -34,6 +34,35 @@ constexpr int kBaseMidiNote = 36;
 constexpr int kMinTranspose = -12;
 constexpr int kMaxTranspose = 12;
 
+// The cutoff lane: one value per step, 0..127 like a MIDI CC (the same
+// travel CC 74 gives the Cutoff knob), or kNoLaneValue for a step that just
+// holds the value before it.
+constexpr int kNoLaneValue = -1;
+constexpr int kMaxLaneValue = 127;
+using Lane = std::array<int, kMaxSteps>;
+
+constexpr Lane emptyLane() noexcept
+{
+    Lane lane {};
+    for (auto& v : lane)
+        v = kNoLaneValue;
+    return lane;
+}
+
+constexpr int clampLaneValue (int value) noexcept
+{
+    return value < 0 ? kNoLaneValue : (value > kMaxLaneValue ? kMaxLaneValue : value);
+}
+
+// How smoothly the cutoff moves between lane values, in percent: 0 glides
+// over ~10 ms like a knob move, 100 takes the whole step to get there.
+constexpr int kMaxLaneSmooth = 100;
+
+constexpr int clampLaneSmooth (int percent) noexcept
+{
+    return percent < 0 ? 0 : (percent > kMaxLaneSmooth ? kMaxLaneSmooth : percent);
+}
+
 constexpr int clampSteps (int steps) noexcept
 {
     return steps < kMinSteps ? kMinSteps : (steps > kMaxSteps ? kMaxSteps : steps);
@@ -104,8 +133,21 @@ struct Pattern
     int length = kDefaultSteps;
     int transpose = 0; // semitones, -12..12
     std::array<Step, kMaxSteps> steps {};
+    // Cutoff automation, one value per step (see Lane). Steps past the
+    // length keep their values, like the steps do.
+    Lane cutoffLane = emptyLane();
+    int cutoffSmooth = 0; // percent, see kMaxLaneSmooth
 
     constexpr bool operator== (const Pattern&) const = default;
+
+    // True if any step within the length has a cutoff value.
+    constexpr bool hasCutoffLane() const noexcept
+    {
+        for (int i = 0; i < clampSteps (length); ++i)
+            if (cutoffLane[static_cast<std::size_t> (i)] != kNoLaneValue)
+                return true;
+        return false;
+    }
 
     // True if no step within the length plays a note.
     constexpr bool isSilent() const noexcept
@@ -139,12 +181,34 @@ constexpr int noteSourceStep (const Pattern& p, int step) noexcept
     return -1; // every step is tied: nothing ever starts a note
 }
 
+// The cutoff value in force on a step: the step's own, or the last one set
+// before it, wrapping round the end of the pattern so every pass sounds the
+// same. kNoLaneValue if the lane is empty (the Cutoff knob is in charge).
+constexpr int cutoffLaneValueAt (const Pattern& p, int step) noexcept
+{
+    const int n = clampSteps (p.length);
+    if (step < 0 || step >= n)
+        return kNoLaneValue;
+
+    for (int i = 0; i < n; ++i)
+    {
+        const int v = p.cutoffLane[static_cast<std::size_t> (step)];
+        if (v != kNoLaneValue)
+            return v;
+        step = step == 0 ? n - 1 : step - 1;
+    }
+    return kNoLaneValue;
+}
+
 constexpr Pattern clampPattern (Pattern p) noexcept
 {
     p.length = clampSteps (p.length);
     p.transpose = clampTranspose (p.transpose);
     for (auto& s : p.steps)
         s = clampStep (s);
+    for (auto& v : p.cutoffLane)
+        v = clampLaneValue (v);
+    p.cutoffSmooth = clampLaneSmooth (p.cutoffSmooth);
     return p;
 }
 

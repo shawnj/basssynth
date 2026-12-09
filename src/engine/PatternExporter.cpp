@@ -58,7 +58,15 @@ bool render (const Pattern& pattern, double sampleRate, int64_t lengthFrames, bo
     SynthEngine engine;
     basssynth::Sequencer sequencer;
 
-    engine.setSound (pattern.sound);
+    // With a cutoff lane, start the filter where the end of the pattern
+    // leaves it, so the first pass glides into step 0 just as every repeat
+    // does: the file loops seamlessly and never glides in from the knob.
+    auto sound = pattern.sound;
+    const int last = basssynth::clampSteps (pattern.pattern.length) - 1;
+    if (const int v = basssynth::cutoffLaneValueAt (pattern.pattern, last); v != basssynth::kNoLaneValue)
+        sound.params[basssynth::cutoff] = basssynth::ccToParamValue (basssynth::cutoff, v);
+
+    engine.setSound (sound);
     engine.setVolumeDb (pattern.volumeDb);
     engine.setEffects (pattern.effects);
     engine.setBpm (pattern.bpm);

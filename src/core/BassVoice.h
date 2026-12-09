@@ -156,7 +156,7 @@ public:
     void setSound (const SynthSound& newSound) noexcept
     {
         sound = clampSound (newSound);
-        targetLogCutoff = std::log2 (static_cast<double> (sound.params[cutoff]));
+        updateCutoffTarget();
         targetRes = static_cast<double> (sound.params[resonance]);
         slideCoeff = onePole (static_cast<double> (sound.params[slideTime]) / 1000.0 / 3.0);
         decayCoeff = onePole (static_cast<double> (sound.params[decay]) / 4.6); // ~1% after Decay
@@ -165,8 +165,30 @@ public:
 
     const SynthSound& getSound() const noexcept { return sound; }
 
+    // The cutoff lane: while hz > 0 it replaces the Cutoff knob, gliding
+    // there like a knob move, or in a straight line (in octaves) over
+    // rampSamples if that is longer. 0 (or less) hands the cutoff back to the knob.
+    void setCutoffOverride (double hz, int rampSamples = 0) noexcept
+    {
+        cutoffOverrideHz = hz > 0.0 ? hz : 0.0;
+        updateCutoffTarget();
+        const int minRamp = static_cast<int> (0.01 * sampleRate);
+        if (cutoffOverrideHz > 0.0 && rampSamples > minRamp)
+        {
+            cutoffRampLeft = rampSamples;
+            cutoffRampStep = (targetLogCutoff - logCutoff) / rampSamples;
+        }
+        else
+        {
+            cutoffRampLeft = 0;
+        }
+    }
+
+    double getCutoffOverride() const noexcept { return cutoffOverrideHz; }
+
     void snapParameters() noexcept
     {
+        cutoffRampLeft = 0;
         logCutoff = targetLogCutoff;
         res = targetRes;
     }
@@ -302,6 +324,16 @@ public:
     }
 
 private:
+    void updateCutoffTarget() noexcept
+    {
+        const double hz = cutoffOverrideHz > 0.0 ? cutoffOverrideHz : static_cast<double> (sound.params[cutoff]);
+        targetLogCutoff = std::log2 (hz);
+    }
+
+    double cutoffOverrideHz = 0.0;
+    double cutoffRampStep = 0.0;
+    int cutoffRampLeft = 0;
+
     double onePole (double seconds) const noexcept
     {
         return 1.0 - std::exp (-1.0 / std::max (1.0, seconds * sampleRate));
@@ -310,7 +342,14 @@ private:
     void glide() noexcept
     {
         logHz += (targetLogHz - logHz) * slideCoeff;
-        logCutoff += (targetLogCutoff - logCutoff) * smoothCoeff;
+        if (cutoffRampLeft > 0)
+        {
+            logCutoff = --cutoffRampLeft == 0 ? targetLogCutoff : logCutoff + cutoffRampStep;
+        }
+        else
+        {
+            logCutoff += (targetLogCutoff - logCutoff) * smoothCoeff;
+        }
         res += (targetRes - res) * smoothCoeff;
     }
 

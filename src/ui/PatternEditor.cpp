@@ -1,5 +1,7 @@
 #include "PatternEditor.h"
 
+#include "MidiMap.h"
+
 namespace
 {
 const juce::Colour noteColour { 0xffffa64d };
@@ -8,6 +10,7 @@ const juce::Colour accentColour { 0xffff6b81 };
 const juce::Colour slideColour { 0xffc58cff };
 const juce::Colour tieColour { 0xff7ad67a };
 const juce::Colour playheadColour { 0xff4da3ff };
+const juce::Colour laneColour { 0xffe6d45a };
 
 const char* const rowNames[] { "C'", "B", "A#", "A", "G#", "G", "F#", "F", "E", "D#", "D", "C#", "C" };
 const char* const controlNames[] { "Up", "Down", "Accent", "Slide", "Tie" };
@@ -20,6 +23,14 @@ bool isBlackKey (int note)
 
 int noteForRow (int row) { return basssynth::kMaxNote - row; }
 int rowForNote (int note) { return basssynth::kMaxNote - note; }
+
+juce::String laneValueText (int value)
+{
+    if (value == basssynth::kNoLaneValue)
+        return "Knob";
+    const double hz = basssynth::ccToParamValue (basssynth::cutoff, value);
+    return hz >= 1000.0 ? juce::String (hz / 1000.0, 2) + " kHz" : juce::String (juce::roundToInt (hz)) + " Hz";
+}
 } // namespace
 
 PatternEditor::PatternEditor()
@@ -85,7 +96,23 @@ PatternEditor::PatternEditor()
     swingLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.65f));
     swingLabel.setInterceptsMouseClicks (false, false);
 
-    clearButton.setTooltip ("Turn every step of this pattern into a rest");
+    auto& smooth = grid.smoothKnob;
+    smooth.setRange (0.0, basssynth::kMaxLaneSmooth, 1.0);
+    smooth.setDoubleClickReturnValue (true, 0.0);
+    smooth.setTooltip ("Smooth: how gradually the cutoff moves to each step's value in the lane, "
+                       "from a quick 10 ms (0%) to a sweep across the whole step (100%). Double-click for 0%");
+    smooth.setColour (juce::Slider::rotarySliderFillColourId, laneColour);
+    smooth.setLookAndFeel (&knobLook);
+    smooth.onValueChange = [this]
+    {
+        edit().cutoffSmooth = basssynth::clampLaneSmooth ((int) grid.smoothKnob.getValue());
+        patternEdited();
+    };
+    smooth.onDragStart = [this] { grid.repaint(); };
+    smooth.onDragEnd = [this] { grid.repaint(); };
+    grid.addAndMakeVisible (smooth);
+
+    clearButton.setTooltip ("Turn every step of this pattern into a rest and empty its cutoff lane");
     clearButton.onClick = [this]
     {
         const auto length = edit().length;
@@ -94,10 +121,12 @@ PatternEditor::PatternEditor()
         patternEdited();
     };
 
-    randomButton.setTooltip ("Make up a new line for this pattern (keeps its length and transpose)");
+    randomButton.setTooltip ("Make up a new line for this pattern (keeps its length, transpose and cutoff lane)");
     randomButton.onClick = [this]
     {
+        const auto lane = edit().cutoffLane;
         edit() = basssynth::randomPattern ((uint32_t) juce::Random::getSystemRandom().nextInt(), edit().length, edit().transpose);
+        edit().cutoffLane = lane;
         patternEdited();
     };
 
@@ -177,6 +206,7 @@ void PatternEditor::refreshControls()
     slotButtons[(size_t) current].setToggleState (true, juce::dontSendNotification);
     lengthSlider.setValue (getPattern().length, juce::dontSendNotification);
     transposeSlider.setValue (getPattern().transpose, juce::dontSendNotification);
+    grid.smoothKnob.setValue (getPattern().cutoffSmooth, juce::dontSendNotification);
     updateSlotButtons();
     grid.repaint();
 }
@@ -253,8 +283,22 @@ int PatternEditor::StepGrid::numColumns() const
 
 float PatternEditor::StepGrid::rowHeight() const
 {
-    // Note rows, a gap the height of half a row, then the control rows.
-    return (float) getHeight() / ((float) (numNoteRows + numControlRows) + 0.5f);
+    // Note rows, a gap the height of half a row, the control rows, another
+    // half-row gap, then the cutoff lane.
+    return (float) getHeight() / ((float) (numNoteRows + numControlRows) + 1.0f + laneRows);
+}
+
+juce::Rectangle<float> PatternEditor::StepGrid::laneBounds() const
+{
+    const float top = controlTop() + rowHeight() * ((float) numControlRows + 0.5f);
+    return { labelWidth(), top, (float) getWidth() - labelWidth(), rowHeight() * laneRows };
+}
+
+juce::Rectangle<float> PatternEditor::StepGrid::laneCell (int step) const
+{
+    const auto lane = laneBounds();
+    const auto col = cellBounds (step, 0);
+    return { col.getX(), lane.getY(), col.getWidth(), lane.getHeight() };
 }
 
 float PatternEditor::StepGrid::controlTop() const
@@ -279,7 +323,12 @@ PatternEditor::StepGrid::Cell PatternEditor::StepGrid::cellAt (juce::Point<int> 
     c.step = juce::jlimit (0, editor.getPattern().length - 1, (int) (((float) p.x - labelWidth()) / colW));
 
     const auto y = (float) p.y;
-    if (y < rowHeight() * (float) numNoteRows)
+    if (const auto lane = laneBounds(); y >= lane.getY())
+    {
+        const float n = (lane.getBottom() - y) / juce::jmax (1.0f, lane.getHeight());
+        c.laneValue = juce::jlimit (0, basssynth::kMaxLaneValue, juce::roundToInt (n * (float) basssynth::kMaxLaneValue));
+    }
+    else if (y < rowHeight() * (float) numNoteRows)
         c.noteRow = juce::jlimit (0, numNoteRows - 1, (int) (y / rowHeight()));
     else if (y >= controlTop())
         c.controlRow = juce::jlimit (0, numControlRows - 1, (int) ((y - controlTop()) / rowHeight()));
@@ -306,6 +355,8 @@ void PatternEditor::StepGrid::paint (juce::Graphics& g)
         g.drawText (noteRow ? rowNames[row] : controlNames[row - numNoteRows],
                     r.withWidth (labelWidth() - 6.0f), juce::Justification::centredRight);
     }
+
+    drawLane (g);
 
     // Beat lines every four steps, and the area past the pattern's length.
     for (int step = 0; step <= columns; ++step)
@@ -402,6 +453,79 @@ void PatternEditor::StepGrid::paint (juce::Graphics& g)
     }
 }
 
+void PatternEditor::StepGrid::drawLane (juce::Graphics& g)
+{
+    const auto& pattern = editor.getPattern();
+    const auto lane = laneBounds();
+
+    g.setColour (juce::Colours::black.withAlpha (0.32f));
+    g.fillRect (lane.reduced (0.0f, 0.5f));
+    g.setColour (juce::Colours::white.withAlpha (0.06f));
+    g.drawHorizontalLine ((int) lane.getCentreY(), lane.getX(), lane.getRight());
+
+    // The label, and the value of the step under the pointer (or being drawn).
+    const auto label = juce::Rectangle<float> (0.0f, lane.getY(), labelWidth() - 6.0f, lane.getHeight());
+    // "Cutoff", or what the pointer is over: a step's value, or the Smooth knob's.
+    juce::String text ("Cutoff");
+    bool value = true;
+    if (smoothKnob.isMouseButtonDown())
+        text = juce::String (juce::roundToInt (smoothKnob.getValue())) + "%";
+    else if (hoverLaneStep >= 0 && hoverLaneStep < pattern.length)
+        text = laneValueText (basssynth::cutoffLaneValueAt (pattern, hoverLaneStep));
+    else
+        value = false;
+    g.setColour (value ? laneColour.withAlpha (0.9f) : juce::Colours::white.withAlpha (0.7f));
+    g.setFont (juce::FontOptions (value ? 10.0f : 11.0f));
+    g.drawFittedText (text, label.withHeight (rowHeight()).toNearestInt(), juce::Justification::centredRight, 1, 0.7f);
+
+    // A bar for each step with a value; a faint one where a step holds the value before it.
+    for (int step = 0; step < pattern.length; ++step)
+    {
+        const int own = pattern.cutoffLane[(size_t) step];
+        const int value = basssynth::cutoffLaneValueAt (pattern, step);
+        if (value == basssynth::kNoLaneValue)
+            continue;
+
+        auto cell = laneCell (step).reduced (2.0f, 1.5f);
+        const float h = cell.getHeight() * (float) value / (float) basssynth::kMaxLaneValue;
+        const auto bar = cell.withTop (cell.getBottom() - juce::jmax (2.0f, h));
+        const bool here = step == editor.playhead;
+
+        if (own != basssynth::kNoLaneValue)
+        {
+            g.setColour (here ? laneColour.brighter (0.4f) : laneColour.withAlpha (0.85f));
+            g.fillRoundedRectangle (bar, 2.0f);
+        }
+        else
+        {
+            g.setColour (laneColour.withAlpha (here ? 0.35f : 0.18f));
+            g.fillRect (bar);
+            g.setColour (laneColour.withAlpha (0.5f));
+            g.drawHorizontalLine ((int) bar.getY(), bar.getX(), bar.getRight());
+        }
+    }
+}
+
+bool PatternEditor::StepGrid::setLaneSteps (int from, int fromValue, int to, int toValue)
+{
+    // A quick drag skips columns: fill the ones in between along a straight line.
+    auto& lane = editor.edit().cutoffLane;
+    const int dir = to >= from ? 1 : -1;
+    bool changed = false;
+    for (int step = from;; step += dir)
+    {
+        int value = toValue;
+        if (toValue != basssynth::kNoLaneValue && fromValue != basssynth::kNoLaneValue && to != from)
+            value = juce::roundToInt (juce::jmap ((float) (step - from), 0.0f, (float) (to - from), (float) fromValue, (float) toValue));
+
+        changed = changed || lane[(size_t) step] != value;
+        lane[(size_t) step] = value;
+        if (step == to)
+            break;
+    }
+    return changed;
+}
+
 void PatternEditor::StepGrid::apply (const Cell& c, bool first)
 {
     auto& s = editor.edit().steps[(size_t) c.step];
@@ -426,6 +550,16 @@ void PatternEditor::StepGrid::apply (const Cell& c, bool first)
         s.tie = false;
         s.accent = false;
         s.slide = false;
+    }
+    else if ((mode == Mode::laneDraw || mode == Mode::laneErase) && c.laneValue >= 0)
+    {
+        const int value = mode == Mode::laneDraw ? c.laneValue : basssynth::kNoLaneValue;
+        const bool joined = ! first && lastStep >= 0;
+        changed = setLaneSteps (joined ? lastStep : c.step, joined ? lastLaneValue : value, c.step, value);
+        lastLaneValue = value;
+        hoverLaneStep = c.step;
+        if (! changed)
+            repaint(); // the value shown by the label may still have moved
     }
     else if (mode == Mode::toggle && c.controlRow == toggleRow)
     {
@@ -457,7 +591,11 @@ void PatternEditor::StepGrid::mouseDown (const juce::MouseEvent& e)
 
     const auto& s = editor.getPattern().steps[(size_t) c.step];
 
-    if (c.noteRow >= 0)
+    if (c.laneValue >= 0)
+    {
+        mode = e.mods.isPopupMenu() || e.mods.isAltDown() ? Mode::laneErase : Mode::laneDraw;
+    }
+    else if (c.noteRow >= 0)
     {
         // Clicking the lit note (or a tie's stretch of it) makes the step a
         // rest; anywhere else sets the note.
@@ -488,9 +626,26 @@ void PatternEditor::StepGrid::mouseDrag (const juce::MouseEvent& e)
     if (mode == Mode::none)
         return;
 
-    const auto c = cellAt (e.getPosition());
+    const bool laneMode = mode == Mode::laneDraw || mode == Mode::laneErase;
+    auto pos = e.getPosition();
+    if (laneMode)
+    {
+        // Keep drawing the lane when the pointer strays above or below it.
+        const auto lane = laneBounds();
+        pos.y = juce::jlimit ((int) std::ceil (lane.getY()), (int) lane.getBottom(), pos.y);
+        pos.x = juce::jmax ((int) std::ceil (labelWidth()), pos.x);
+    }
+
+    const auto c = cellAt (pos);
     if (c.step < 0)
         return;
+
+    if (laneMode)
+    {
+        if (c.step != lastStep || c.laneValue != lastLaneValue)
+            apply (c, false);
+        return;
+    }
 
     // Drawing follows the pointer to whatever note row it is over.
     if (mode == Mode::draw && c.noteRow >= 0 && (c.step != lastStep || noteForRow (c.noteRow) != lastNote))
@@ -499,8 +654,41 @@ void PatternEditor::StepGrid::mouseDrag (const juce::MouseEvent& e)
         apply (c, false);
 }
 
-void PatternEditor::StepGrid::mouseUp (const juce::MouseEvent&)
+void PatternEditor::StepGrid::mouseMove (const juce::MouseEvent& e)
 {
+    const auto c = cellAt (e.getPosition());
+    const int step = c.laneValue >= 0 ? c.step : -1;
+    if (step != hoverLaneStep)
+    {
+        hoverLaneStep = step;
+        repaint (laneBounds().withX (0.0f).withWidth ((float) getWidth()).toNearestInt());
+    }
+}
+
+void PatternEditor::StepGrid::mouseExit (const juce::MouseEvent&)
+{
+    if (mode == Mode::none && hoverLaneStep >= 0)
+    {
+        hoverLaneStep = -1;
+        repaint();
+    }
+}
+
+void PatternEditor::StepGrid::resized()
+{
+    // The Smooth knob sits under the lane's label.
+    const auto lane = laneBounds();
+    const float size = juce::jmin (labelWidth() - 14.0f, lane.getHeight() - rowHeight() - 2.0f);
+    smoothKnob.setBounds (juce::Rectangle<float> (size, size)
+                              .withCentre ({ (labelWidth() - 4.0f) * 0.5f + 4.0f, lane.getY() + rowHeight() + (lane.getHeight() - rowHeight()) * 0.5f })
+                              .toNearestInt());
+}
+
+void PatternEditor::StepGrid::mouseUp (const juce::MouseEvent& e)
+{
+    if (mode == Mode::laneDraw || mode == Mode::laneErase)
+        mouseMove (e);
+
     if (mode == Mode::draw && editor.onAuditionEnd)
         editor.onAuditionEnd();
     mode = Mode::none;

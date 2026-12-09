@@ -2,6 +2,7 @@
 
 #include "BassVoice.h"
 #include "Effects.h"
+#include "MidiMap.h"
 #include "Mixer.h"
 #include "Sequencer.h"
 #include "SpscQueue.h"
@@ -16,6 +17,8 @@
 // Threads: the message thread edits the sound and the volume, and the MIDI
 // thread turns knobs with setParam (from MIDI CCs); both queue live notes;
 // the audio thread renders.
+// Steps also carry the cutoff lane: a cutoff event sets the filter cutoff at
+// its frame, over the knob, until the lane empties or Stop releases it.
 // Everything shared is atomic or a lock-free queue, so nothing blocks and
 // nothing is allocated on the audio thread.
 class SynthEngine
@@ -70,6 +73,17 @@ public:
     bool isSounding() const { return sounding.load(); }
     int getSoundingNote() const { return soundingNote.load(); }
 
+    // The cutoff the pattern's cutoff lane is playing, in Hz, or a negative
+    // number while the Cutoff knob is in charge.
+    float getLaneCutoff() const { return laneCutoff.load(); }
+    // Hands the cutoff back to the knob (on Stop). Export leaves the lane's
+    // last value in place so the tail rings out the way it was playing.
+    void releaseLaneCutoff()
+    {
+        pendingLaneRelease.store (true);
+        laneCutoff.store (-1.0f);
+    }
+
     // True while the voice or the effects (echoes, reverb tail) make sound.
     bool isRinging() const { return sounding.load() || effectsRinging.load(); }
 
@@ -110,6 +124,8 @@ private:
     std::atomic<bool> sounding { false };
     std::atomic<int> soundingNote { -1 };
     std::atomic<bool> effectsRinging { false };
+    std::atomic<float> laneCutoff { -1.0f };
+    std::atomic<bool> pendingLaneRelease { false };
 
     // Audio thread only.
     basssynth::BassVoice voice;
