@@ -42,7 +42,8 @@ BassSynth is an original program. It is not affiliated with or endorsed by any m
 
 | Version | Scope | State |
 | --- | --- | --- |
-| v0.1 | App shell from DrumSynth, bass voice, pattern sequencer with accent, slide and tie, 8 patterns, MIDI, projects, export, CI | In review |
+| v0.1 | App shell from DrumSynth, bass voice, pattern sequencer with accent, slide and tie, 8 patterns, MIDI, projects, export, CI | Done |
+| v0.2 | MIDI CC knob control with MIDI learn, delay and reverb, cutoff automation lane | Done |
 
 Ideas for later versions:
 
@@ -116,6 +117,27 @@ tools/        make_icon.py regenerates the icon PNG and .icns from icon.svg
 .github/      CI: build, test and package a DMG on macos-15
 ```
 
+## Contributing
+
+Bug reports and ideas are welcome as GitHub issues. Pull requests are welcome too; please keep each one to a single change, and make sure the build and the unit tests pass (`ctest --test-dir build --output-on-failure`). CI builds and tests every pull request on macOS. Workflows from first-time contributors run only after the maintainer approves them.
+
+By contributing, you agree that your contribution is licensed under the same license as the project (AGPLv3).
+
+## Security
+
+Please report security problems privately, not in a public issue. See [SECURITY.md](SECURITY.md).
+
 ## License
 
-This project is licensed under the GNU Affero General Public License v3, the same open-source license that JUCE is used under here. See [LICENSE](LICENSE).
+Copyright (C) 2026 the BassSynth contributors.
+
+BassSynth is free software: you can redistribute it and modify it under the terms of the GNU Affero General Public License, version 3, as published by the Free Software Foundation. It comes with no warranty. See [LICENSE](LICENSE) for the full text.
+
+### Why AGPLv3
+
+BassSynth is built on [JUCE](https://juce.com), which it downloads at configure time. JUCE is offered under the AGPLv3 or a paid commercial license. This project uses JUCE under the AGPLv3, so BassSynth as a whole is licensed under the AGPLv3 too. If you fork it, your fork must stay under the AGPLv3 (and publish its source) unless you buy a JUCE commercial license and relicense your own code.
+
+### Third-party code
+
+- [JUCE](https://github.com/juce-framework/JUCE), AGPLv3 or commercial, fetched by CMake and not stored in this repository
+- The delay and reverb in `src/core/Effects.h` follow the public-domain Freeverb design by Jezar at Dreampoint
