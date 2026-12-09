@@ -6,6 +6,8 @@ It is a sibling of [DrumSynth](https://github.com/shawnj/drumsynth) and [Sampler
 
 BassSynth is an original program. It is not affiliated with or endorsed by any maker of the hardware that inspired it.
 
+![BassSynth playing a 16-step acid line: synth knobs, delay and reverb, the pattern editor with accent and slide rows, and the cutoff lane underneath](docs/screenshot.png)
+
 ## Features
 
 - One voice: a saw or square oscillator into a resonant four-pole low-pass filter, swept by a decaying envelope, with an overdrive at the end
@@ -113,6 +115,7 @@ src/ui/       Transport bar, synth panel, effects panel, pattern editor, Setting
 src/          App entry point, main window, persistent settings
 tests/        Unit tests for src/core, export and engine tests, and project save/load tests
 assets/icon/  App icon: icon.svg source, icon-1024.png (used by the build), BassSynth.icns
+docs/         The README screenshot
 tools/        make_icon.py regenerates the icon PNG and .icns from icon.svg
 .github/      CI: build, test and package a DMG on macos-15
 ```
