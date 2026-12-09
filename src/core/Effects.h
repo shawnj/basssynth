@@ -125,11 +125,11 @@ struct ReverbTypeSpec
 inline const ReverbTypeSpec& reverbTypeSpec (ReverbType type) noexcept
 {
     static const std::array<ReverbTypeSpec, kNumReverbTypes> specs {{
-        { ReverbType::room, "room", "Room", "A small, tight room", 0.45, 0.4, 1.6, 1.0, 0.5, 0.030, false, false },
+        { ReverbType::room, "room", "Room", "A small, tight room", 0.45, 0.4, 1.6, 1.0, 0.5, 0.013, false, false },
         { ReverbType::hall, "hall", "Hall", "A large, smooth hall", 1.0, 1.5, 7.0, 1.0, 0.5, 0.0225, false, false },
-        { ReverbType::plate, "plate", "Plate", "A bright, dense plate", 0.75, 1.2, 6.0, 0.4, 0.7, 0.020, false, false },
-        { ReverbType::spring, "spring", "Spring", "A twangy spring tank", 0.32, 1.0, 4.5, 0.3, 0.6, 0.016, true, false },
-        { ReverbType::gated, "gated", "Gated", "A big reverb cut short: the 80s snare. Size sets how long it stays open", 0.7, 1.43, 1.43, 0.6, 0.6, 0.026, false, true },
+        { ReverbType::plate, "plate", "Plate", "A bright, dense plate", 0.75, 1.2, 6.0, 0.4, 0.7, 0.012, false, false },
+        { ReverbType::spring, "spring", "Spring", "A twangy spring tank", 0.32, 1.0, 4.5, 0.3, 0.6, 0.0105, true, false },
+        { ReverbType::gated, "gated", "Gated", "A big reverb cut short: the 80s snare. Size sets how long it stays open", 0.7, 1.43, 1.43, 0.6, 0.6, 0.016, false, true },
     }};
     const int i = static_cast<int> (type);
     return specs[static_cast<std::size_t> (i >= 0 && i < kNumReverbTypes ? i : static_cast<int> (ReverbType::hall))];
@@ -250,6 +250,7 @@ public:
         }
 
         feedback.prepare (sampleRate, 0.05);
+        level.prepare (sampleRate, 0.05);
         damping.prepare (sampleRate, 0.05);
         fadeFrames = std::max (1, static_cast<int> (sampleRate * 0.01));
         gateAttack = 1.0 - std::exp (-1.0 / (sampleRate * 0.001));
@@ -271,6 +272,12 @@ public:
         // tails short for a sustained bass line.)
         const double decay = spec.decayMin * std::pow (spec.decayMax / spec.decayMin, sizeAmount);
         feedback.target = std::min (0.985, std::pow (10.0, -3.0 * meanCombSeconds (spec) / decay));
+        // A longer tail piles up more sound under a held bass line (its
+        // energy grows with the decay time), which drove the output into the
+        // ceiling at high Size. Above kLevelDecay seconds, turn the input
+        // down by the square root of the extra length so every Size comes
+        // out at about the same loudness.
+        level.target = spec.inputGain * std::sqrt (std::min (1.0, kLevelDecay / decay));
         // Freeverb's damping range is 0..0.4 per sample at 44.1 kHz.
         const double damp44 = std::min (0.9, 0.4 * spec.dampScale * (1.0 - static_cast<double> (clampUnit (tone, 0.6f))));
         // Keep the damping's corner frequency the same at any sample rate.
@@ -336,7 +343,6 @@ public:
 
         cleared = false;
         const auto& spec = reverbTypeSpec (currentType);
-        const auto inputGain = static_cast<float> (spec.inputGain);
         const auto diffusion = static_cast<float> (spec.diffusion);
 
         for (int i = 0; i < numFrames; ++i)
@@ -358,7 +364,7 @@ public:
 
             const float fb = static_cast<float> (feedback.next());
             const float damp = static_cast<float> (damping.next());
-            const float input = (left[i] + right[i]) * inputGain;
+            const float input = (left[i] + right[i]) * static_cast<float> (level.next());
 
             float out[2];
             for (std::size_t side = 0; side < 2; ++side)
@@ -504,7 +510,8 @@ private:
     std::array<std::array<AllpassStage, kDispersion>, 2> dispersion {};
     std::array<SpringState, 2> springState {};
     double springHighPass = 0.02, springLowPass = 0.5;
-    detail::Smoothed feedback, damping;
+    detail::Smoothed feedback, damping, level;
+    static constexpr double kLevelDecay = 1.5;
     ReverbType currentType = ReverbType::hall, targetType = ReverbType::hall;
     int fadeFrames = 441, fadeLeft = -1;
     int gateHoldFrames = 4410, gateHoldLeft = 0;

@@ -954,6 +954,33 @@ static void testEffectsDoNotClip()
         CHECK (peak <= 1.0f);
         CHECK (peak > 0.5f);
     }
+
+    // A held bass at 0.6 through each reverb at full Mix and Size, no delay:
+    // the reverb must not pile up into the ceiling (it used to, and sounded
+    // distorted, at high Size).
+    for (int t = 0; t < kNumReverbTypes; ++t)
+    {
+        EffectsSettings fx;
+        fx.reverbType = (ReverbType) t;
+        fx.reverbMix = 1.0f;
+        fx.reverbSize = 1.0f;
+        EffectsChain chain;
+        chain.setSettings (fx, 125.0);
+        chain.prepare (rate);
+
+        int above = 0, total = 0, phase = 0;
+        std::vector<float> l (EffectsChain::kMaxBlock), r (EffectsChain::kMaxBlock);
+        for (int block = 0; block < 1000; ++block)
+        {
+            for (int i = 0; i < EffectsChain::kMaxBlock; ++i, ++phase)
+                l[(size_t) i] = r[(size_t) i] = 0.6f * (2.0f * (float) (phase % 436) / 436.0f - 1.0f);
+            chain.process (l.data(), r.data(), EffectsChain::kMaxBlock);
+            for (int i = 0; i < EffectsChain::kMaxBlock; ++i, ++total)
+                above += std::abs (l[(size_t) i]) > kSoftClipKnee ? 1 : 0;
+        }
+        std::printf ("  %s: %.2f%% above the knee\n", reverbTypeSpec ((ReverbType) t).name, 100.0 * above / total);
+        CHECK (above < total / 200); // under 0.5%
+    }
 }
 
 // Seconds until a bass-like burst through the reverb falls 60 dB (in 10 ms windows).
