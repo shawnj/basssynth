@@ -114,7 +114,7 @@ struct ReverbTypeSpec
     const char* name;  // menu text
     const char* tooltip;
     double combScale;  // length of the comb delays against Hall's
-    double feedbackMin, feedbackMax; // comb feedback across the Size knob
+    double decayMin, decayMax; // decay time (RT60, seconds, before Tone's damping) across the Size knob
     double dampScale;  // high-frequency loss in the tail against Hall's
     double diffusion;  // allpass feedback: higher is denser
     double inputGain;  // so every type comes out at about the same loudness
@@ -125,11 +125,11 @@ struct ReverbTypeSpec
 inline const ReverbTypeSpec& reverbTypeSpec (ReverbType type) noexcept
 {
     static const std::array<ReverbTypeSpec, kNumReverbTypes> specs {{
-        { ReverbType::room, "room", "Room", "A small, tight room", 0.45, 0.55, 0.86, 1.0, 0.5, 0.030, false, false },
-        { ReverbType::hall, "hall", "Hall", "A large, smooth hall", 1.0, 0.70, 0.98, 1.0, 0.5, 0.0225, false, false },
-        { ReverbType::plate, "plate", "Plate", "A bright, dense plate", 0.75, 0.74, 0.96, 0.4, 0.7, 0.020, false, false },
-        { ReverbType::spring, "spring", "Spring", "A twangy spring tank", 0.32, 0.90, 0.985, 0.3, 0.6, 0.022, true, false },
-        { ReverbType::gated, "gated", "Gated", "A big reverb cut short: the 80s snare. Size sets how long it stays open", 0.7, 0.90, 0.90, 0.6, 0.6, 0.026, false, true },
+        { ReverbType::room, "room", "Room", "A small, tight room", 0.45, 0.4, 1.6, 1.0, 0.5, 0.030, false, false },
+        { ReverbType::hall, "hall", "Hall", "A large, smooth hall", 1.0, 1.5, 7.0, 1.0, 0.5, 0.0225, false, false },
+        { ReverbType::plate, "plate", "Plate", "A bright, dense plate", 0.75, 1.2, 6.0, 0.4, 0.7, 0.020, false, false },
+        { ReverbType::spring, "spring", "Spring", "A twangy spring tank", 0.32, 1.0, 4.5, 0.3, 0.6, 0.016, true, false },
+        { ReverbType::gated, "gated", "Gated", "A big reverb cut short: the 80s snare. Size sets how long it stays open", 0.7, 1.43, 1.43, 0.6, 0.6, 0.026, false, true },
     }};
     const int i = static_cast<int> (type);
     return specs[static_cast<std::size_t> (i >= 0 && i < kNumReverbTypes ? i : static_cast<int> (ReverbType::hall))];
@@ -265,7 +265,12 @@ public:
         targetType = toReverbType (static_cast<int> (type));
         const auto& spec = reverbTypeSpec (targetType);
         const double sizeAmount = static_cast<double> (clampUnit (size, 0.6f));
-        feedback.target = spec.feedbackMin + (spec.feedbackMax - spec.feedbackMin) * sizeAmount;
+        // Size sweeps the decay time evenly in ratio (log), and the comb
+        // feedback is set to give that time for this type's comb lengths.
+        // (DrumSynth set the feedback directly, which left Hall and Plate
+        // tails short for a sustained bass line.)
+        const double decay = spec.decayMin * std::pow (spec.decayMax / spec.decayMin, sizeAmount);
+        feedback.target = std::min (0.985, std::pow (10.0, -3.0 * meanCombSeconds (spec) / decay));
         // Freeverb's damping range is 0..0.4 per sample at 44.1 kHz.
         const double damp44 = std::min (0.9, 0.4 * spec.dampScale * (1.0 - static_cast<double> (clampUnit (tone, 0.6f))));
         // Keep the damping's corner frequency the same at any sample rate.
@@ -400,6 +405,14 @@ private:
     static constexpr double combTunings[kCombs] { 1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617 };
     static constexpr double allpassTunings[kAllpasses] { 556, 441, 341, 225 };
     static constexpr double stereoSpread = 23.0;
+
+    static double meanCombSeconds (const ReverbTypeSpec& spec) noexcept
+    {
+        double sum = 0.0;
+        for (const auto t : combTunings)
+            sum += t;
+        return sum / static_cast<double> (kCombs) * spec.combScale / 44100.0;
+    }
 
     std::size_t baseLength (double tuning, std::size_t side, double scale = 1.0) const noexcept
     {

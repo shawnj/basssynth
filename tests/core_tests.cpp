@@ -956,6 +956,48 @@ static void testEffectsDoNotClip()
     }
 }
 
+// Seconds until a bass-like burst through the reverb falls 60 dB (in 10 ms windows).
+static double decaySeconds (ReverbType type, float size)
+{
+    Reverb reverb;
+    reverb.prepare (rate);
+    reverb.setParameters (type, size, 0.5f);
+    const int n = (int) (rate * 10.0), window = 480;
+    std::vector<float> l ((size_t) n, 0.0f), r ((size_t) n, 0.0f);
+    for (int i = 0; i < 4800; ++i)
+        l[(size_t) i] = r[(size_t) i] = (float) (i % 436) / 218.0f - 1.0f;
+    for (int s = 0; s < n; s += 256)
+        reverb.process (l.data() + s, r.data() + s, std::min (256, n - s));
+
+    std::vector<double> energy;
+    for (int s = 0; s + window <= n; s += window)
+    {
+        double e = 0.0;
+        for (int i = s; i < s + window; ++i)
+            e += (double) l[(size_t) i] * l[(size_t) i];
+        energy.push_back (e);
+    }
+    const auto peakAt = (size_t) (std::max_element (energy.begin(), energy.end()) - energy.begin());
+    for (size_t i = peakAt; i < energy.size(); ++i)
+        if (energy[i] < energy[peakAt] * 1.0e-6)
+            return (double) (i - peakAt) * 0.01;
+    return 10.0;
+}
+
+static void testReverbDecayTimes()
+{
+    // Size lengthens every type except Gated, whose gate does the cutting.
+    for (auto type : { ReverbType::room, ReverbType::hall, ReverbType::plate, ReverbType::spring })
+        CHECK (decaySeconds (type, 0.0f) < decaySeconds (type, 0.5f) && decaySeconds (type, 0.5f) < decaySeconds (type, 1.0f));
+
+    // Long enough to hear on a sustained bass line at the default Size.
+    CHECK (decaySeconds (ReverbType::hall, 0.5f) > 2.0);
+    CHECK (decaySeconds (ReverbType::plate, 0.5f) > 1.8);
+    CHECK (decaySeconds (ReverbType::room, 0.5f) < 1.0);
+    // Within the export's ring-out time at full Size.
+    CHECK (decaySeconds (ReverbType::hall, 1.0f) < 8.0);
+}
+
 int main()
 {
     testTiming();
@@ -984,6 +1026,7 @@ int main()
     testPingPong();
     testReverbTail();
     testEffectsDoNotClip();
+    testReverbDecayTimes();
 
     if (failures == 0)
         std::printf ("All core tests passed.\n");
