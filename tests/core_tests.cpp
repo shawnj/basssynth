@@ -579,6 +579,19 @@ static void testCutoffLane()
     }
     CHECK (all.size() >= 2 && all[0].second.type == NoteEvent::Type::cutoff && all[1].second.type == NoteEvent::Type::noteOn);
 
+    // Smooth stretches each step's glide over that share of the step.
+    p.cutoffSmooth = 50;
+    seq.setPattern (p);
+    seq.setPlaying (true);
+    {
+        const auto r = runSequencer (seq, 2 * 6000, 512);
+        CHECK (r.cutoffs.size() == 2);
+        for (const auto& e : r.cutoffs)
+            CHECK (std::abs (e.rampFrames - 3000) <= 1);
+    }
+    p.cutoffSmooth = 0;
+    CHECK (clampPattern ([] { Pattern w; w.cutoffSmooth = 400; return w; }()).cutoffSmooth == kMaxLaneSmooth);
+
     // An empty lane hands the cutoff back to the knob on every step.
     Pattern plain;
     plain.length = 2;
@@ -609,6 +622,14 @@ static void testCutoffLane()
     v.setCutoffOverride (0.0);
     renderVoice (v, 4800);
     CHECK (near (v.getCutoffHz(), 400.0, 1.0));
+
+    // A ramp moves in a straight line in octaves: halfway through it is
+    // halfway there, and it lands exactly at the end.
+    v.setCutoffOverride (1600.0, 4800);
+    renderVoice (v, 2400);
+    CHECK (near (v.getCutoffHz(), 800.0, 8.0));
+    renderVoice (v, 2400);
+    CHECK (near (v.getCutoffHz(), 1600.0, 1.0));
 }
 
 // --- Misc ---------------------------------------------------------------------

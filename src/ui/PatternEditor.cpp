@@ -96,6 +96,22 @@ PatternEditor::PatternEditor()
     swingLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.65f));
     swingLabel.setInterceptsMouseClicks (false, false);
 
+    auto& smooth = grid.smoothKnob;
+    smooth.setRange (0.0, basssynth::kMaxLaneSmooth, 1.0);
+    smooth.setDoubleClickReturnValue (true, 0.0);
+    smooth.setTooltip ("Smooth: how gradually the cutoff moves to each step's value in the lane, "
+                       "from a quick 10 ms (0%) to a sweep across the whole step (100%). Double-click for 0%");
+    smooth.setColour (juce::Slider::rotarySliderFillColourId, laneColour);
+    smooth.setLookAndFeel (&knobLook);
+    smooth.onValueChange = [this]
+    {
+        edit().cutoffSmooth = basssynth::clampLaneSmooth ((int) grid.smoothKnob.getValue());
+        patternEdited();
+    };
+    smooth.onDragStart = [this] { grid.repaint(); };
+    smooth.onDragEnd = [this] { grid.repaint(); };
+    grid.addAndMakeVisible (smooth);
+
     clearButton.setTooltip ("Turn every step of this pattern into a rest and empty its cutoff lane");
     clearButton.onClick = [this]
     {
@@ -190,6 +206,7 @@ void PatternEditor::refreshControls()
     slotButtons[(size_t) current].setToggleState (true, juce::dontSendNotification);
     lengthSlider.setValue (getPattern().length, juce::dontSendNotification);
     transposeSlider.setValue (getPattern().transpose, juce::dontSendNotification);
+    grid.smoothKnob.setValue (getPattern().cutoffSmooth, juce::dontSendNotification);
     updateSlotButtons();
     grid.repaint();
 }
@@ -448,16 +465,18 @@ void PatternEditor::StepGrid::drawLane (juce::Graphics& g)
 
     // The label, and the value of the step under the pointer (or being drawn).
     const auto label = juce::Rectangle<float> (0.0f, lane.getY(), labelWidth() - 6.0f, lane.getHeight());
-    g.setColour (juce::Colours::white.withAlpha (0.7f));
-    g.setFont (juce::FontOptions (11.0f));
-    g.drawText ("Cutoff", label.withHeight (rowHeight()), juce::Justification::centredRight);
-    if (hoverLaneStep >= 0 && hoverLaneStep < pattern.length)
-    {
-        g.setColour (laneColour.withAlpha (0.9f));
-        g.setFont (juce::FontOptions (10.0f));
-        g.drawFittedText (laneValueText (basssynth::cutoffLaneValueAt (pattern, hoverLaneStep)),
-                          label.withTrimmedTop (rowHeight()).toNearestInt(), juce::Justification::topRight, 2, 0.7f);
-    }
+    // "Cutoff", or what the pointer is over: a step's value, or the Smooth knob's.
+    juce::String text ("Cutoff");
+    bool value = true;
+    if (smoothKnob.isMouseButtonDown())
+        text = juce::String (juce::roundToInt (smoothKnob.getValue())) + "%";
+    else if (hoverLaneStep >= 0 && hoverLaneStep < pattern.length)
+        text = laneValueText (basssynth::cutoffLaneValueAt (pattern, hoverLaneStep));
+    else
+        value = false;
+    g.setColour (value ? laneColour.withAlpha (0.9f) : juce::Colours::white.withAlpha (0.7f));
+    g.setFont (juce::FontOptions (value ? 10.0f : 11.0f));
+    g.drawFittedText (text, label.withHeight (rowHeight()).toNearestInt(), juce::Justification::centredRight, 1, 0.7f);
 
     // A bar for each step with a value; a faint one where a step holds the value before it.
     for (int step = 0; step < pattern.length; ++step)
@@ -653,6 +672,16 @@ void PatternEditor::StepGrid::mouseExit (const juce::MouseEvent&)
         hoverLaneStep = -1;
         repaint();
     }
+}
+
+void PatternEditor::StepGrid::resized()
+{
+    // The Smooth knob sits under the lane's label.
+    const auto lane = laneBounds();
+    const float size = juce::jmin (labelWidth() - 14.0f, lane.getHeight() - rowHeight() - 2.0f);
+    smoothKnob.setBounds (juce::Rectangle<float> (size, size)
+                              .withCentre ({ (labelWidth() - 4.0f) * 0.5f + 4.0f, lane.getY() + rowHeight() + (lane.getHeight() - rowHeight()) * 0.5f })
+                              .toNearestInt());
 }
 
 void PatternEditor::StepGrid::mouseUp (const juce::MouseEvent& e)

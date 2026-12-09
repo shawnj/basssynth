@@ -163,7 +163,7 @@ void SynthEngine::applyEvent (const basssynth::NoteEvent& e) noexcept
         const double hz = e.value == basssynth::kNoLaneValue
                               ? 0.0
                               : (double) basssynth::ccToParamValue (basssynth::cutoff, e.value);
-        voice.setCutoffOverride (hz);
+        voice.setCutoffOverride (hz, e.rampFrames);
         laneCutoff.store (hz > 0.0 ? (float) hz : -1.0f);
     }
     else if (e.type == basssynth::NoteEvent::Type::noteOn)

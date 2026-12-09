@@ -312,6 +312,22 @@ static void testCutoffLaneInExport()
         return std::sqrt (sum / 900.0);
     };
     CHECK (std::abs (earlyRms (0) - earlyRms (4 * sixteenth)) < 0.02 * earlyRms (4 * sixteenth));
+
+    // Smooth: the filter closes gradually over step 1 instead of at once, so
+    // the start of step 1 is brighter than without it, and loops still match.
+    auto smooth = p;
+    smooth.pattern.cutoffSmooth = 100;
+    const auto smoothOut = exporter::renderToBuffer (smooth, rate, 8 * sixteenth);
+    auto windowRms = [] (const juce::AudioBuffer<float>& b, int from, int to)
+    {
+        double sum = 0.0;
+        for (int i = from; i < to; ++i)
+            sum += (double) b.getSample (0, i) * b.getSample (0, i);
+        return std::sqrt (sum / (to - from));
+    };
+    CHECK (windowRms (smoothOut, sixteenth + 1000, sixteenth + 2500) > 2.0 * windowRms (withLane, sixteenth + 1000, sixteenth + 2500));
+    CHECK (std::abs (windowRms (smoothOut, 100, 2500) - windowRms (smoothOut, 4 * sixteenth + 100, 4 * sixteenth + 2500))
+           < 0.05 * windowRms (smoothOut, 4 * sixteenth + 100, 4 * sixteenth + 2500)); // the oscillator phase differs between passes
 }
 
 int main()

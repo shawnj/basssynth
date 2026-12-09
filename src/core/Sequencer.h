@@ -29,6 +29,7 @@ struct NoteEvent
     bool legato = false;     // note-on only: glide from the held note without restarting the envelopes
     int step = -1;           // pattern step, or -1 for a live note
     int value = kNoLaneValue; // cutoff only
+    int rampFrames = 0;       // cutoff only: glide there over this many frames (0 = the usual ~10 ms)
 };
 
 // The pattern plus the musical clock. The UI writes the pattern through the
@@ -72,6 +73,7 @@ public:
             lane[static_cast<std::size_t> (i)].store (cutoffLaneValueAt (p, i));
         length.store (p.length);
         transpose.store (p.transpose);
+        laneSmooth.store (p.cutoffSmooth);
     }
 
     void setSwing (double swing) noexcept { swingAmount.store (clampSwing (swing)); }
@@ -178,6 +180,9 @@ public:
                 automation.type = NoteEvent::Type::cutoff;
                 automation.step = index;
                 automation.value = lane[static_cast<std::size_t> (index)].load();
+                // Smooth stretches the glide over part of the step as heard.
+                const double stepFrames = (swungStepBeat (k + 1, swing) - start) / beatsPerFrame;
+                automation.rampFrames = static_cast<int> (stepFrames * laneSmooth.load() / kMaxLaneSmooth);
                 emit (automation);
 
                 if (step.tie)
@@ -221,6 +226,7 @@ private:
     std::array<std::atomic<int>, kMaxSteps> lane; // the cutoff value in force on each step
     std::atomic<int> length { kDefaultSteps };
     std::atomic<int> transpose { 0 };
+    std::atomic<int> laneSmooth { 0 };
     std::atomic<double> swingAmount { kStraightSwing };
     std::atomic<double> tempo { static_cast<double> (kDefaultBpm) };
     std::atomic<bool> running { false }, resetRequested { false };

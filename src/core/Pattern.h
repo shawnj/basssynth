@@ -54,6 +54,15 @@ constexpr int clampLaneValue (int value) noexcept
     return value < 0 ? kNoLaneValue : (value > kMaxLaneValue ? kMaxLaneValue : value);
 }
 
+// How smoothly the cutoff moves between lane values, in percent: 0 glides
+// over ~10 ms like a knob move, 100 takes the whole step to get there.
+constexpr int kMaxLaneSmooth = 100;
+
+constexpr int clampLaneSmooth (int percent) noexcept
+{
+    return percent < 0 ? 0 : (percent > kMaxLaneSmooth ? kMaxLaneSmooth : percent);
+}
+
 constexpr int clampSteps (int steps) noexcept
 {
     return steps < kMinSteps ? kMinSteps : (steps > kMaxSteps ? kMaxSteps : steps);
@@ -127,6 +136,7 @@ struct Pattern
     // Cutoff automation, one value per step (see Lane). Steps past the
     // length keep their values, like the steps do.
     Lane cutoffLane = emptyLane();
+    int cutoffSmooth = 0; // percent, see kMaxLaneSmooth
 
     constexpr bool operator== (const Pattern&) const = default;
 
@@ -198,6 +208,7 @@ constexpr Pattern clampPattern (Pattern p) noexcept
         s = clampStep (s);
     for (auto& v : p.cutoffLane)
         v = clampLaneValue (v);
+    p.cutoffSmooth = clampLaneSmooth (p.cutoffSmooth);
     return p;
 }
 

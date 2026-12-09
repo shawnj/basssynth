@@ -21,7 +21,9 @@
 // Under those is the cutoff lane, one bar per step: click or drag to set the
 // Cutoff for each step (the bar's height is the knob's travel, 0..127 like
 // CC 74), right-click or Alt-drag to empty steps. An empty step holds the
-// value before it; with the lane empty the Cutoff knob is in charge.
+// value before it; with the lane empty the Cutoff knob is in charge. The
+// Smooth knob beside the lane sets how gradually the cutoff moves from one
+// step's value to the next.
 class PatternEditor final : public juce::Component
 {
 public:
@@ -64,6 +66,9 @@ private:
         void mouseUp (const juce::MouseEvent& e) override;
         void mouseMove (const juce::MouseEvent& e) override;
         void mouseExit (const juce::MouseEvent& e) override;
+        void resized() override;
+
+        juce::Slider smoothKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
 
         static constexpr int numNoteRows = basssynth::kMaxNote + 1;
         enum ControlRow { upRow = 0, downRow, accentRow, slideRow, tieRow, numControlRows };

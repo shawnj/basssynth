@@ -181,6 +181,7 @@ static void testCutoffLaneFile()
     ProjectState state;
     state.patterns[0].cutoffLane[1] = 90;
     state.patterns[0].cutoffLane[4] = 30;
+    state.patterns[0].cutoffSmooth = 60;
     CHECK (project::save (state, file).isEmpty());
 
     // Saved as numbers with null for held steps, trailing empty steps left off;
@@ -191,6 +192,7 @@ static void testCutoffLaneFile()
     if (lane.size() == 5)
         CHECK (lane[0].isVoid() && (int) lane[1] == 90 && lane[3].isVoid() && (int) lane[4] == 30);
     CHECK (! json["patterns"][1].hasProperty ("cutoffLane"));
+    CHECK ((int) json["patterns"][0]["cutoffSmooth"] == 60 && ! json["patterns"][1].hasProperty ("cutoffSmooth"));
 
     ProjectState loaded;
     CHECK (project::load (file, loaded).isEmpty());

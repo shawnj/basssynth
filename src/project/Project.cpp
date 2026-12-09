@@ -104,6 +104,8 @@ juce::var patternToVar (const basssynth::Pattern& pattern)
         }
         o->setProperty ("cutoffLane", lane);
     }
+    if (p.cutoffSmooth > 0)
+        o->setProperty ("cutoffSmooth", p.cutoffSmooth);
     return juce::var (o);
 }
 
@@ -118,6 +120,7 @@ basssynth::Pattern varToPattern (const juce::var& v, const basssynth::Pattern& f
     if (const auto* steps = v.getProperty ("steps", {}).getArray())
         for (int i = 0; i < basssynth::kMaxSteps && i < steps->size(); ++i)
             p.steps[(size_t) i] = stepFromText (steps->getReference (i).toString());
+    p.cutoffSmooth = basssynth::clampLaneSmooth ((int) v.getProperty ("cutoffSmooth", 0));
     if (const auto* lane = v.getProperty ("cutoffLane", {}).getArray())
         for (int i = 0; i < basssynth::kMaxSteps && i < lane->size(); ++i)
         {

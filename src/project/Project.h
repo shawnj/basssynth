@@ -46,7 +46,8 @@ juce::File withExtension (const juce::File& chosen);
 // "C#+ AS" is C sharp an octave up, accented, sliding; "-" is a rest; a tie
 // is "~" before what the step holds underneath it ("~ -", "~ G S").
 // A pattern's cutoff lane, if it has values, is saved as "cutoffLane": one
-// number 0..127 per step, null where a step holds the value before it.
+// number 0..127 per step, null where a step holds the value before it, and
+// its Smooth amount as "cutoffSmooth" (percent, left out when 0).
 juce::String stepToText (const basssynth::Step& step);
 basssynth::Step stepFromText (const juce::String& text);
 } // namespace project
