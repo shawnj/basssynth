@@ -69,12 +69,25 @@ Ideas for later versions:
 
 ## Install a build
 
-Every push to `main` and every pull request builds a DMG. To download it, open the run under **Actions**. Pushing a version tag (for example `git tag v0.1.0 && git push --tags`) also attaches the DMG to a GitHub Release.
+Every merged pull request publishes a new GitHub Release with the DMG attached, so the easiest way to get the latest build is the **Releases** page of this repository: open the newest release and download `BassSynth-<version>.dmg`.
+
+Pull requests that are still open also build a DMG. To get one, open the run under **Actions** and download the **BassSynth-macOS** artifact. GitHub delivers it as a zip file; unzip it to get the DMG.
 
 The app is not signed with an Apple Developer ID, so macOS blocks it the first time you open it. After you drag it to Applications, use either of these to open it:
 
 - In Terminal, run `xattr -dr com.apple.quarantine /Applications/BassSynth.app` once. This also fixes an "app is damaged" message.
 - Or try to open the app once, then go to **System Settings > Privacy & Security** and click **Open Anyway** next to the message about BassSynth.
+
+### Releases and version numbers
+
+Each merge to `main` gets the next tag in the form `vMAJOR.MINOR.N`:
+
+- `MAJOR.MINOR` comes from `project(BassSynth VERSION ...)` in `CMakeLists.txt` (currently `0.1`).
+- `N` counts up by one with every merge: since `v0.1.0` already exists, the next merge is released as `v0.1.1`, then `v0.1.2`, and so on.
+- To start a new series, change the version in `CMakeLists.txt` (for example to `0.2.0`). The next merge is then released as `v0.2.0`.
+- The app's own version (in Finder's Get Info) is set to the same number when CI builds it, so you never edit the version by hand for each pull request. Local builds show the version from `CMakeLists.txt`.
+
+The release notes list the pull requests merged since the previous release. You can still release by hand by pushing a tag (for example `git tag v1.0.0 && git push --tags`); that release uses your tag as is.
 
 ## Build from source
 
@@ -117,7 +130,7 @@ tests/        Unit tests for src/core, export and engine tests, and project save
 assets/icon/  App icon: icon.svg source, icon-1024.png (used by the build), BassSynth.icns
 docs/         The README screenshot
 tools/        make_icon.py regenerates the icon PNG and .icns from icon.svg
-.github/      CI: build, test and package a DMG on macos-15
+.github/      CI: build, test and package a DMG on macos-15; release it on merge
 ```
 
 ## Contributing
