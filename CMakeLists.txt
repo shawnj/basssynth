@@ -6,6 +6,13 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS version")
 
 project(BassSynth VERSION 0.1.0 LANGUAGES C CXX)
 
+# The version shown in the app. CI sets it to the release number (for example
+# 0.1.7) so the app matches its GitHub Release; local builds use the one above.
+# To start a new release series, change MAJOR.MINOR in project() above.
+if(NOT BASSSYNTH_VERSION)
+    set(BASSSYNTH_VERSION "${PROJECT_VERSION}")
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -46,6 +53,7 @@ endif()
 
 juce_add_gui_app(BassSynth
     PRODUCT_NAME "BassSynth"
+    VERSION "${BASSSYNTH_VERSION}"
     COMPANY_NAME "BassSynth"
     BUNDLE_ID "io.github.shawnj.basssynth"
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/icon-1024.png"
