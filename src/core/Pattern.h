@@ -68,6 +68,11 @@ constexpr int clampSteps (int steps) noexcept
     return steps < kMinSteps ? kMinSteps : (steps > kMaxSteps ? kMaxSteps : steps);
 }
 
+constexpr int clampPatternIndex (int index) noexcept
+{
+    return index < 0 ? 0 : (index >= kNumPatterns ? kNumPatterns - 1 : index);
+}
+
 constexpr int clampTranspose (int semitones) noexcept
 {
     return semitones < kMinTranspose ? kMinTranspose : (semitones > kMaxTranspose ? kMaxTranspose : semitones);

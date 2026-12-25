@@ -20,7 +20,12 @@ public:
     basssynth::EffectsSettings getSettings() const;
     void setSettings (const basssynth::EffectsSettings& settings); // does not notify
 
-    std::function<void (const basssynth::EffectsSettings&)> onChange;
+    // The same while the panel is in use: a knob being dragged keeps
+    // following the mouse. For changes a plugin's host makes.
+    void refresh (const basssynth::EffectsSettings& settings);
+
+    // The user changed a control: the settings before and after.
+    std::function<void (const basssynth::EffectsSettings& from, const basssynth::EffectsSettings& to)> onChange;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -33,9 +38,12 @@ public:
 private:
     enum KnobId { delayFeedback, delayTone, delayMix, reverbSize, reverbTone, reverbMix, numKnobs };
 
+    void show (const basssynth::EffectsSettings& settings, bool skipHeldKnobs);
     void changed();
     void updateTypeTooltip();
     void updateKnobCaptions (const juce::Component* leaving = nullptr);
+
+    basssynth::EffectsSettings shown; // as last read from the controls
 
     KnobLook knobLook; // declared before the knobs so it outlives them
     std::array<juce::Slider, numKnobs> knobs;

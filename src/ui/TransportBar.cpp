@@ -4,7 +4,7 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
-TransportBar::TransportBar()
+TransportBar::TransportBar (bool hosted) : isHosted (hosted)
 {
     settingsButton.onClick = [this] { if (onSettings) onSettings(); };
     exportButton.onClick = [this] { if (onExport) onExport(); };
@@ -28,9 +28,30 @@ TransportBar::TransportBar()
     bpmSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 52, 24);
     bpmSlider.onValueChange = [this] { if (onBpmChanged) onBpmChanged (bpmSlider.getValue()); };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &settingsButton, &projectButton, &exportButton, &playButton,
-                                                              &bpmLabel, &bpmSlider, &meter })
+    patternButton.setClickingTogglesState (true);
+    patternButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff2e9e5b));
+    patternButton.setTooltip ("On: the pattern plays along with your DAW. Off: only MIDI notes play.");
+    patternButton.onClick = [this]
+    {
+        setPatternOn (patternButton.getToggleState());
+        if (onPatternChanged)
+            onPatternChanged (patternButton.getToggleState());
+    };
+    setPatternOn (true);
+
+    hostTempoLabel.setJustificationType (juce::Justification::centredRight);
+    hostTempoLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.6f));
+    hostTempoLabel.setTooltip ("The tempo comes from your DAW");
+
+    for (auto* c : std::initializer_list<juce::Component*> { &settingsButton, &projectButton, &exportButton })
         addAndMakeVisible (c);
+
+    if (isHosted)
+        for (auto* c : std::initializer_list<juce::Component*> { &patternButton, &hostTempoLabel })
+            addAndMakeVisible (c);
+    else
+        for (auto* c : std::initializer_list<juce::Component*> { &playButton, &bpmLabel, &bpmSlider, &meter })
+            addAndMakeVisible (c);
 }
 
 void TransportBar::setBpm (double bpm)
@@ -42,6 +63,17 @@ void TransportBar::setPlaying (bool shouldPlay)
 {
     playButton.setToggleState (shouldPlay, juce::dontSendNotification);
     playButton.setButtonText (shouldPlay ? "Stop" : "Play");
+}
+
+void TransportBar::setPatternOn (bool on)
+{
+    patternButton.setToggleState (on, juce::dontSendNotification);
+    patternButton.setButtonText (on ? "Pattern on" : "Pattern off");
+}
+
+void TransportBar::setHostTempo (double bpm)
+{
+    hostTempoLabel.setText (juce::String (juce::roundToInt (bpm * 100.0) / 100.0) + " BPM", juce::dontSendNotification);
 }
 
 void TransportBar::togglePlay()
@@ -69,6 +101,14 @@ void TransportBar::resized()
     projectButton.setBounds (area.removeFromLeft (80));
     area.removeFromLeft (6);
     exportButton.setBounds (area.removeFromLeft (70));
+
+    if (isHosted)
+    {
+        patternButton.setBounds (area.removeFromRight (110));
+        area.removeFromRight (16);
+        hostTempoLabel.setBounds (area.removeFromRight (120));
+        return;
+    }
 
     meter.setBounds (area.removeFromRight (120).reduced (0, 6));
     area.removeFromRight (16);

@@ -1,6 +1,7 @@
 #include "SynthEngine.h"
 
 #include <algorithm>
+#include <functional>
 
 SynthEngine::SynthEngine()
 {
@@ -62,6 +63,25 @@ void SynthEngine::setEffects (const basssynth::EffectsSettings& settings)
     reverbSize.store (s.reverbSize);
     reverbTone.store (s.reverbTone);
     reverbMix.store (s.reverbMix);
+}
+
+void SynthEngine::changeEffects (const basssynth::EffectsSettings& from, const basssynth::EffectsSettings& to)
+{
+    const auto was = basssynth::clampEffects (from), now = basssynth::clampEffects (to);
+    auto change = [] (auto& stored, auto before, auto after)
+    {
+        if (std::not_equal_to<>() (before, after))
+            stored.store (after);
+    };
+    change (delayTime, (int) was.delayTime, (int) now.delayTime);
+    change (delayFeedback, was.delayFeedback, now.delayFeedback);
+    change (delayTone, was.delayTone, now.delayTone);
+    change (delayMix, was.delayMix, now.delayMix);
+    change (delayPingPong, was.delayPingPong, now.delayPingPong);
+    change (reverbType, (int) was.reverbType, (int) now.reverbType);
+    change (reverbSize, was.reverbSize, now.reverbSize);
+    change (reverbTone, was.reverbTone, now.reverbTone);
+    change (reverbMix, was.reverbMix, now.reverbMix);
 }
 
 void SynthEngine::setParam (int index, float value)
@@ -158,22 +178,41 @@ void SynthEngine::applyLive (const LiveNote& n) noexcept
 
 void SynthEngine::applyEvent (const basssynth::NoteEvent& e) noexcept
 {
-    if (e.type == basssynth::NoteEvent::Type::cutoff)
+    using Type = basssynth::NoteEvent::Type;
+    const bool keysHaveVoice = numHeld > 0 && keysTakeOver.load();
+
+    switch (e.type)
     {
-        const double hz = e.value == basssynth::kNoLaneValue
-                              ? 0.0
-                              : (double) basssynth::ccToParamValue (basssynth::cutoff, e.value);
-        voice.setCutoffOverride (hz, e.rampFrames);
-        laneCutoff.store (hz > 0.0 ? (float) hz : -1.0f);
-    }
-    else if (e.type == basssynth::NoteEvent::Type::noteOn)
-    {
-        voice.noteOn (e.note, e.accent, e.legato);
-        lastNote = e.note;
-    }
-    else
-    {
-        voice.noteOff();
+        case Type::cutoff:
+        {
+            const double hz = e.value == basssynth::kNoLaneValue
+                                  ? 0.0
+                                  : (double) basssynth::ccToParamValue (basssynth::cutoff, e.value);
+            voice.setCutoffOverride (hz, e.rampFrames);
+            laneCutoff.store (hz > 0.0 ? (float) hz : -1.0f);
+            break;
+        }
+
+        case Type::noteOn:
+            if (! keysHaveVoice)
+            {
+                voice.noteOn (e.note, e.accent, e.legato);
+                lastNote = e.note;
+            }
+            break;
+
+        case Type::noteOff:
+            if (! keysHaveVoice)
+                voice.noteOff();
+            break;
+
+        case Type::keyOn:  applyLive ({ true, e.note, e.accent }); break;
+        case Type::keyOff: applyLive ({ false, e.note, false }); break;
+
+        case Type::allOff:
+            numHeld = 0;
+            voice.noteOff();
+            break;
     }
 }
 

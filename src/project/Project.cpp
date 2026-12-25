@@ -206,14 +206,8 @@ juce::File withExtension (const juce::File& chosen)
     return chosen.hasFileExtension (extension) ? chosen : chosen.withFileExtension (extension);
 }
 
-juce::String save (const ProjectState& state, const juce::File& file)
+juce::var toVar (const ProjectState& state)
 {
-    if (file.isDirectory())
-        return file.getFileName() + " is a folder, not a project file.";
-
-    if (const auto result = file.getParentDirectory().createDirectory(); result.failed())
-        return "Could not create " + file.getParentDirectory().getFullPathName() + ": " + result.getErrorMessage();
-
     auto* root = new juce::DynamicObject();
     root->setProperty ("app", "BassSynth");
     root->setProperty ("version", formatVersion);
@@ -228,26 +222,29 @@ juce::String save (const ProjectState& state, const juce::File& file)
     for (const auto& p : state.patterns)
         patterns.add (patternToVar (p));
     root->setProperty ("patterns", patterns);
+    return juce::var (root);
+}
+
+juce::String save (const ProjectState& state, const juce::File& file)
+{
+    if (file.isDirectory())
+        return file.getFileName() + " is a folder, not a project file.";
+
+    if (const auto result = file.getParentDirectory().createDirectory(); result.failed())
+        return "Could not create " + file.getParentDirectory().getFullPathName() + ": " + result.getErrorMessage();
 
     // Write to a temp file first so a failed save never leaves a half-written project.
     juce::TemporaryFile temp (file);
-    if (! temp.getFile().replaceWithText (juce::JSON::toString (juce::var (root))) || ! temp.overwriteTargetFileWithTemporary())
+    if (! temp.getFile().replaceWithText (juce::JSON::toString (toVar (state))) || ! temp.overwriteTargetFileWithTemporary())
         return "Could not write " + file.getFullPathName() + ".";
 
     return {};
 }
 
-juce::String load (const juce::File& file, ProjectState& state)
+juce::String fromVar (const juce::var& root, ProjectState& state)
 {
-    if (! file.existsAsFile())
-        return file.getFileName() + " could not be found.";
-
-    juce::var root;
-    if (const auto result = juce::JSON::parse (file.loadFileAsString(), root); result.failed())
-        return file.getFileName() + " could not be read: " + result.getErrorMessage();
-
     if (root.getProperty ("app", {}).toString() != "BassSynth")
-        return file.getFileName() + " is not a BassSynth project.";
+        return "This is not a BassSynth project.";
 
     if ((int) root.getProperty ("version", 0) > formatVersion)
         return "This project was saved by a newer version of BassSynth.";
@@ -267,5 +264,17 @@ juce::String load (const juce::File& file, ProjectState& state)
 
     state = loaded;
     return {};
+}
+
+juce::String load (const juce::File& file, ProjectState& state)
+{
+    if (! file.existsAsFile())
+        return file.getFileName() + " could not be found.";
+
+    juce::var root;
+    if (const auto result = juce::JSON::parse (file.loadFileAsString(), root); result.failed())
+        return file.getFileName() + " could not be read: " + result.getErrorMessage();
+
+    return fromVar (root, state);
 }
 } // namespace project

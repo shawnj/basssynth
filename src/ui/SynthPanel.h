@@ -19,9 +19,10 @@ public:
 
     // Re-read every control from the engine (after a project loads).
     void soundChanged();
-    // Re-read the knobs from the engine after MIDI CCs moved them. A knob
-    // being dragged keeps following the mouse.
-    void paramsChanged();
+    // Re-read every control that something else may have moved: MIDI CCs, or
+    // a plugin's host. Called every UI tick. A knob being dragged keeps
+    // following the mouse.
+    void refresh();
     // The cutoff the pattern's cutoff lane is playing, in Hz, or a negative
     // number when the knob is in charge. While the lane plays, the Cutoff knob
     // follows it on screen in the lane's colour; dragging it still sets the

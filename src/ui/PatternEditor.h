@@ -31,7 +31,7 @@ public:
 
     using Patterns = std::array<basssynth::Pattern, basssynth::kNumPatterns>;
 
-    // Replaces every pattern (used when opening a project). Does not notify.
+    // Replaces every pattern (used when a project opens). Does not notify.
     void setPatterns (const Patterns& patterns, int current);
     const Patterns& getPatterns() const { return patterns; }
     int getCurrentIndex() const { return current; }
@@ -39,6 +39,10 @@ public:
 
     double getSwing() const { return swingKnob.getValue(); } // percent, 50 = straight
     void setSwing (double swing);                              // does not notify
+
+    // Shows another pattern, or the swing, after a plugin's host changed it.
+    // Does nothing while the user is drawing or turning the knob. Does not notify.
+    void refresh (int currentIndex, double swing);
 
     void setPlayheadStep (int step); // -1 hides the playhead
 
@@ -48,8 +52,10 @@ public:
     void mouseExit (const juce::MouseEvent& e) override;
     void mouseUp (const juce::MouseEvent& e) override;
 
-    // The current pattern changed, or another pattern was chosen.
+    // The current pattern was edited.
     std::function<void()> onPatternChanged;
+    // Another pattern was chosen.
+    std::function<void (int index)> onPatternSelected;
     std::function<void (double swing)> onSwingChanged;
     // A note cell is held down: play that step so it can be heard. Ends with onAuditionEnd.
     std::function<void (int midiNote, bool accent)> onAudition;

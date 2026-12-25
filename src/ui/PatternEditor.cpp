@@ -174,6 +174,20 @@ void PatternEditor::setSwing (double swing)
     updateSwingCaption();
 }
 
+void PatternEditor::refresh (int currentIndex, double swing)
+{
+    if (isMouseButtonDown (true))
+        return;
+
+    if (currentIndex != current)
+    {
+        current = basssynth::clampPatternIndex (currentIndex);
+        refreshControls();
+    }
+    if (! juce::approximatelyEqual (swing, getSwing()))
+        setSwing (swing);
+}
+
 void PatternEditor::setPlayheadStep (int step)
 {
     if (step != playhead)
@@ -189,8 +203,8 @@ void PatternEditor::selectPattern (int index)
         return;
     current = index;
     refreshControls();
-    if (onPatternChanged)
-        onPatternChanged();
+    if (onPatternSelected)
+        onPatternSelected (index);
 }
 
 void PatternEditor::patternEdited()

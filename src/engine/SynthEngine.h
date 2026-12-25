@@ -49,6 +49,11 @@ public:
     basssynth::EffectsSettings getEffects() const;
     void setEffects (const basssynth::EffectsSettings& effects);
 
+    // Stores only the settings that differ between from and to, so an edit of
+    // one control never undoes a change made to another on a different thread
+    // (a host's automation). Real-time safe.
+    void changeEffects (const basssynth::EffectsSettings& from, const basssynth::EffectsSettings& to);
+
     // The tempo the delay time follows.
     void setBpm (double bpm) { tempo.store (basssynth::clampBpm (bpm)); }
     double getBpm() const { return tempo.load(); }
@@ -65,6 +70,11 @@ public:
     void liveNoteOff (int note);
 
     // --- Any thread ---------------------------------------------------------
+
+    // On: while a key is held, it has the voice to itself, and the pattern's
+    // notes come back once every key is up. Off (the default): keys and the
+    // pattern share the voice, and whichever note comes last sounds.
+    void setKeysTakeOver (bool shouldTakeOver) { keysTakeOver.store (shouldTakeOver); }
 
     // Ends any note at once (on Stop, or when a project opens).
     void allNotesOff();
@@ -91,7 +101,8 @@ public:
 
     void prepare (double outputSampleRate);
     // Renders the voice into every output channel. events (in time order)
-    // start and end notes at exact frames inside the block, for the sequencer.
+    // start and end notes at exact frames inside the block, for the sequencer
+    // and for the keys a plugin's host plays.
     void render (float* const* outputs, int numOutputs, int numFrames,
                  const basssynth::NoteEvent* events = nullptr, int numEvents = 0);
 
@@ -121,6 +132,7 @@ private:
 
     basssynth::SpscQueue<LiveNote, 256> midiQueue, previewQueue;
     std::atomic<bool> pendingAllOff { false };
+    std::atomic<bool> keysTakeOver { false };
     std::atomic<bool> sounding { false };
     std::atomic<int> soundingNote { -1 };
     std::atomic<bool> effectsRinging { false };
