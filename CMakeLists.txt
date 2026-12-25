@@ -4,10 +4,10 @@ cmake_minimum_required(VERSION 3.25)
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Target architectures")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS version")
 
-project(BassSynth VERSION 0.1.0 LANGUAGES C CXX)
+project(BassSynth VERSION 0.3.0 LANGUAGES C CXX)
 
 # The version shown in the app. CI sets it to the release number (for example
-# 0.1.7) so the app matches its GitHub Release; local builds use the one above.
+# 0.3.7) so the app matches its GitHub Release; local builds use the one above.
 # To start a new release series, change MAJOR.MINOR in project() above.
 if(NOT BASSSYNTH_VERSION)
     set(BASSSYNTH_VERSION "${PROJECT_VERSION}")
@@ -60,19 +60,26 @@ juce_add_gui_app(BassSynth
     NEEDS_WEB_BROWSER FALSE
     NEEDS_CURL FALSE)
 
-target_sources(BassSynth PRIVATE
-    src/Main.cpp
-    src/MainComponent.cpp
+# Shared by the app and the plugin.
+set(BASSSYNTH_SHARED_SOURCES
     src/AppSettings.cpp
     src/engine/SynthEngine.cpp
     src/engine/PatternExporter.cpp
     src/project/Project.cpp
-    src/ui/ExportComponent.cpp
-    src/ui/SettingsComponent.cpp
-    src/ui/TransportBar.cpp
-    src/ui/SynthPanel.cpp
+    src/session/SynthSession.cpp
     src/ui/EffectsPanel.cpp
-    src/ui/PatternEditor.cpp)
+    src/ui/ExportComponent.cpp
+    src/ui/MidiMapEditor.cpp
+    src/ui/PatternEditor.cpp
+    src/ui/SynthPanel.cpp
+    src/ui/SynthView.cpp
+    src/ui/TransportBar.cpp)
+
+target_sources(BassSynth PRIVATE
+    ${BASSSYNTH_SHARED_SOURCES}
+    src/Main.cpp
+    src/MainComponent.cpp
+    src/ui/SettingsComponent.cpp)
 
 target_include_directories(BassSynth PRIVATE src)
 
@@ -88,6 +95,53 @@ target_link_libraries(BassSynth
         juce::juce_audio_utils
         juce::juce_audio_formats
         juce::juce_audio_devices
+        juce::juce_gui_extra
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
+# ---------------------------------------------------------------------------
+# VST3 plugin: the same synth as an instrument for a DAW.
+#
+# DAWs find the plugin in saved projects by the two codes below, so they must
+# never change.
+# ---------------------------------------------------------------------------
+juce_add_plugin(BassSynthPlugin
+    PRODUCT_NAME "BassSynth"
+    VERSION "${BASSSYNTH_VERSION}"
+    COMPANY_NAME "BassSynth"
+    BUNDLE_ID "io.github.shawnj.basssynth.plugin"
+    PLUGIN_MANUFACTURER_CODE Shnj
+    PLUGIN_CODE Bsy1
+    FORMATS VST3
+    VST3_CATEGORIES Instrument Synth
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    NEEDS_WEB_BROWSER FALSE
+    NEEDS_CURL FALSE)
+
+target_sources(BassSynthPlugin PRIVATE
+    ${BASSSYNTH_SHARED_SOURCES}
+    src/plugin/PluginEditor.cpp
+    src/plugin/PluginProcessor.cpp)
+
+target_include_directories(BassSynthPlugin PRIVATE src)
+
+target_compile_definitions(BassSynthPlugin PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0)
+
+target_link_libraries(BassSynthPlugin
+    PRIVATE
+        basssynth_core
+        juce::juce_audio_utils
+        juce::juce_audio_formats
+        juce::juce_audio_processors
         juce::juce_gui_extra
     PUBLIC
         juce::juce_recommended_config_flags
@@ -129,4 +183,24 @@ if(BASSSYNTH_BUILD_TESTS)
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags)
     add_test(NAME export_tests COMMAND basssynth_export_tests)
+
+    juce_add_console_app(basssynth_plugin_tests PRODUCT_NAME "basssynth_plugin_tests")
+    target_sources(basssynth_plugin_tests PRIVATE
+        tests/plugin_tests.cpp
+        ${BASSSYNTH_SHARED_SOURCES}
+        src/plugin/PluginEditor.cpp
+        src/plugin/PluginProcessor.cpp)
+    target_include_directories(basssynth_plugin_tests PRIVATE src)
+    target_compile_definitions(basssynth_plugin_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(basssynth_plugin_tests
+        PRIVATE
+            basssynth_core
+            juce::juce_audio_utils
+            juce::juce_audio_formats
+            juce::juce_audio_processors
+            juce::juce_gui_extra
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+    add_test(NAME plugin_tests COMMAND basssynth_plugin_tests)
 endif()

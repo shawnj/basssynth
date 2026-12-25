@@ -1,5 +1,7 @@
 #include "SynthPanel.h"
 
+#include "ui/ParamFormat.h"
+
 namespace
 {
 const juce::Colour oscColour { 0xffffa64d };
@@ -8,44 +10,6 @@ const juce::Colour accentColour { 0xffff6b81 };
 const juce::Colour slideColour { 0xffc58cff };
 const juce::Colour outColour { 0xff7ad67a };
 const juce::Colour laneColour { 0xffe6d45a }; // the pattern editor's cutoff lane
-
-juce::String formatHz (double hz)
-{
-    return hz >= 1000.0 ? juce::String (hz / 1000.0, 2) + " kHz" : juce::String (juce::roundToInt (hz)) + " Hz";
-}
-
-juce::String formatValue (const basssynth::ParamSpec& spec, double value)
-{
-    using U = basssynth::ParamUnit;
-    switch (spec.unit)
-    {
-        case U::hz: return formatHz (value);
-        case U::seconds:
-            return value < 1.0 ? juce::String (juce::roundToInt (value * 1000.0)) + " ms" : juce::String (value, 2) + " s";
-        case U::milliseconds: return juce::String (juce::roundToInt (value)) + " ms";
-        case U::semitones:
-        {
-            const auto rounded = std::round (value * 10.0) / 10.0;
-            return (rounded > 0.0 ? "+" : "") + juce::String (rounded, std::abs (rounded - std::round (rounded)) < 0.05 ? 0 : 1) + " st";
-        }
-        case U::percent: return juce::String (juce::roundToInt (value * 100.0)) + "%";
-    }
-    return juce::String (value, 2);
-}
-
-// Knob range for a parameter: even travel per octave for log parameters.
-juce::NormalisableRange<double> rangeFor (const basssynth::ParamSpec& spec)
-{
-    const auto lo = (double) spec.min, hi = (double) spec.max;
-
-    if (spec.logScale)
-        return { lo, hi,
-                 [] (double from, double to, double p) { return from * std::pow (to / from, p); },
-                 [] (double from, double to, double v) { return std::log (v / from) / std::log (to / from); },
-                 [] (double from, double to, double v) { return juce::jlimit (from, to, v); } };
-
-    return { lo, hi };
-}
 
 juce::Colour colourFor (int param)
 {
@@ -121,21 +85,17 @@ SynthPanel::SynthPanel (SynthEngine& e) : engine (e)
     {
         const auto& spec = basssynth::paramSpecs()[(size_t) i];
         auto& knob = knobs[(size_t) i];
-        knob.setNormalisableRange (rangeFor (spec));
-        knob.textFromValueFunction = [spec] (double v) { return formatValue (spec, v); };
+        knob.setNormalisableRange (paramformat::rangeFor<double> (spec));
+        knob.textFromValueFunction = [spec] (double v) { return paramformat::formatValue (spec, v); };
         knob.setDoubleClickReturnValue (true, spec.def);
-        knob.setTooltip (juce::String (spec.tooltip) + " (double-click for " + formatValue (spec, spec.def) + ")");
+        knob.setTooltip (juce::String (spec.tooltip) + " (double-click for " + paramformat::formatValue (spec, spec.def) + ")");
         setUpKnob (knob, colourFor (i));
         knob.onValueChange = [this, i] { engine.setParam (i, (float) knobs[(size_t) i].getValue()); updateKnobCaptions(); };
         styleCaption (captions[(size_t) i]);
     }
 
-    volumeKnob.setRange (basssynth::kMinVolumeDb, basssynth::kMaxVolumeDb, 0.1);
-    volumeKnob.setSkewFactorFromMidPoint (-12.0);
-    volumeKnob.textFromValueFunction = [] (double db)
-    {
-        return db <= basssynth::kMinVolumeDb ? juce::String ("Off") : juce::String (db, 1) + " dB";
-    };
+    volumeKnob.setNormalisableRange (paramformat::volumeRange<double>());
+    volumeKnob.textFromValueFunction = [] (double db) { return paramformat::formatVolume (db); };
     volumeKnob.setDoubleClickReturnValue (true, basssynth::kDefaultVolumeDb);
     volumeKnob.setTooltip ("Output volume (double-click for 0 dB)");
     setUpKnob (volumeKnob, juce::Colours::white.withAlpha (0.8f));
@@ -158,8 +118,12 @@ void SynthPanel::soundChanged()
     updateKnobCaptions();
 }
 
-void SynthPanel::paramsChanged()
+void SynthPanel::refresh()
 {
+    (engine.getWaveform() == basssynth::Waveform::square ? squareButton : sawButton).setToggleState (true, juce::dontSendNotification);
+    if (! volumeKnob.isMouseButtonDown())
+        volumeKnob.setValue (engine.getVolumeDb(), juce::dontSendNotification);
+
     for (int i = 0; i < basssynth::kNumParams; ++i)
     {
         auto& knob = knobs[(size_t) i];

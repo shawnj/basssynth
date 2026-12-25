@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 using namespace basssynth;
@@ -332,6 +333,270 @@ static void testSequencerStops()
     CHECK (seq.advance (rate, 512, events, 16) >= 1); // the first step
     seq.setPlaying (false);
     CHECK (seq.advance (rate, 512, events, 16) == 0);
+}
+
+// --- Following a host's transport ------------------------------------------
+
+// Plays a sequencer the way a plugin does, block by block at the host's
+// position, and keeps the frames counted from the start of the run.
+struct HostRun
+{
+    Run run;
+    int64_t frames = 0;
+
+    void block (Sequencer& seq, const HostPosition& host, int numFrames)
+    {
+        NoteEvent events[64];
+        const int count = seq.advanceWithHost (host, rate, numFrames, events, 64);
+        for (int i = 0; i < count; ++i)
+        {
+            CHECK (events[i].offset >= 0 && events[i].offset < numFrames);
+            CHECK (i == 0 || events[i].offset >= events[i - 1].offset);
+            const bool cutoff = events[i].type == NoteEvent::Type::cutoff;
+            (cutoff ? run.cutoffs : run.events).push_back (events[i]);
+            (cutoff ? run.cutoffFrames : run.frames).push_back (frames + events[i].offset);
+        }
+        frames += numFrames;
+    }
+};
+
+static HostPosition hostAt (double beat, double bpm = 120.0)
+{
+    HostPosition host;
+    host.beat = beat;
+    host.bpm = bpm;
+    host.playing = true;
+    return host;
+}
+
+static bool sameEvent (const NoteEvent& a, const NoteEvent& b)
+{
+    return a.type == b.type && a.note == b.note && a.accent == b.accent && a.legato == b.legato
+        && a.step == b.step && a.value == b.value && a.rampFrames == b.rampFrames;
+}
+
+// Step patterns for these tests: 'n' a note, 's' a sliding note, 't' a tie, '.' a rest.
+static Pattern line (const char* steps)
+{
+    Pattern p;
+    p.length = (int) std::char_traits<char>::length (steps);
+    for (int i = 0; i < p.length; ++i)
+    {
+        auto& s = p.steps[(size_t) i];
+        s.note = i % 12;
+        s.gate = steps[i] == 'n' || steps[i] == 's';
+        s.slide = steps[i] == 's';
+        s.tie = steps[i] == 't';
+    }
+    return p;
+}
+
+// From beat 0 a host's transport plays exactly what the app's own does.
+static void testHostMatchesOwnClock()
+{
+    for (uint32_t seed = 1; seed <= 20; ++seed)
+    {
+        auto p = seed == 1 ? starterPattern() : randomPattern (seed, 3 + (int) seed, 2);
+        p.cutoffLane[1] = 90;
+        p.cutoffSmooth = 40;
+        const double swing = 50.0 + seed;
+
+        Sequencer own, hosted;
+        for (auto* seq : { &own, &hosted })
+        {
+            seq->setPattern (p);
+            seq->setSwing (swing);
+        }
+        own.setBpm (120.0);
+        own.setPlaying (true);
+        const auto expected = runSequencer (own, 480000, 512);
+
+        for (const int blockSize : { 64, 441, 512, 4096 })
+        {
+            Sequencer seq;
+            seq.setPattern (p);
+            seq.setSwing (swing);
+            HostRun h;
+            while (h.frames + blockSize <= 480000)
+                h.block (seq, hostAt ((double) h.frames / 24000.0), blockSize);
+
+            CHECK (h.run.events.size() + 2 >= expected.events.size() && h.run.events.size() > 10);
+            for (size_t i = 0; i < std::min (h.run.events.size(), expected.events.size()); ++i)
+                CHECK (sameEvent (h.run.events[i], expected.events[i]) && std::abs (h.run.frames[i] - expected.frames[i]) <= 1);
+            for (size_t i = 0; i < std::min (h.run.cutoffs.size(), expected.cutoffs.size()); ++i)
+                CHECK (sameEvent (h.run.cutoffs[i], expected.cutoffs[i]));
+        }
+    }
+}
+
+static void testHostPosition()
+{
+    // The pattern is locked to the song: starting at beat 1.5 starts at step 6.
+    Sequencer seq;
+    seq.setPattern (line ("nnnnnnnn"));
+    HostRun h;
+    h.block (seq, hostAt (1.5), 480);
+    CHECK (h.run.events.size() == 1 && h.run.events[0].step == 6 && h.run.frames[0] == 0);
+    CHECK (seq.isPlaying() && seq.stepAt (seq.getBeatPosition()) == 6);
+
+    // Nothing plays in a count-in, and step 0 falls on beat 0.
+    Sequencer counted;
+    counted.setPattern (line ("nnnn"));
+    HostRun c;
+    for (int b = 0; b < 100; ++b)
+        c.block (counted, hostAt (-0.5 + b * 480 / 24000.0), 480);
+    CHECK (! c.run.frames.empty() && c.run.frames[0] == 12000 && c.run.events[0].step == 0);
+
+    // A tempo ramp neither drops a step nor plays one twice.
+    Sequencer ramp;
+    ramp.setPattern (line ("nnnnnnnnnnnnnnnn"));
+    HostRun r;
+    double beat = 0.0;
+    for (int b = 0; b < 2000; ++b)
+    {
+        const double bpm = 80.0 + 0.05 * b;
+        r.block (ramp, hostAt (beat, bpm), 256);
+        beat += 256 * (bpm + 0.025) / 60.0 / rate; // the host ramps inside the block too
+    }
+    int next = 0;
+    for (const auto& e : r.run.events)
+        if (e.type == NoteEvent::Type::noteOn)
+            CHECK (e.step == next++ % 16);
+    CHECK (next == (int) std::floor (beat / kStepBeats) + 1);
+}
+
+// Loops beats 0 to loopBeats for a while. inside: the host says it loops and
+// lets the loop end fall inside a block; otherwise it starts a new block there.
+static Run loopRun (const Pattern& p, double loopBeats, int blockSize, bool inside)
+{
+    Sequencer seq;
+    seq.setPattern (p);
+    HostRun h;
+    double beat = 0.0;
+    while (h.frames < 96000)
+    {
+        auto host = hostAt (beat);
+        host.looping = true;
+        host.loopEnd = loopBeats;
+        int n = blockSize;
+        if (! inside)
+            n = std::min (n, (int) std::lround ((loopBeats - beat) * 24000.0));
+        h.block (seq, host, n);
+        beat += n / 24000.0;
+        if (beat >= loopBeats - 1e-9)
+            beat -= loopBeats;
+    }
+    return h.run;
+}
+
+static void testHostLoops()
+{
+    using Type = NoteEvent::Type;
+
+    for (const bool inside : { true, false })
+        for (const int blockSize : { 100, 512, 1111 })
+        {
+            // One bar round and round: the slide on the last step glides into the first.
+            const auto slid = loopRun (line ("n..............s"), 4.0 * 1.0, blockSize, inside);
+            int ons = 0;
+            for (const auto& e : slid.events)
+                if (e.type == Type::noteOn)
+                {
+                    CHECK (e.step == (ons % 2 == 0 ? 0 : 15));
+                    CHECK (e.legato == (ons > 0 && ons % 2 == 0));
+                    ++ons;
+                }
+            CHECK (ons >= 2);
+
+            // A loop that ends in the middle of a held note ends the note there,
+            // and the next one starts afresh.
+            const auto cut = loopRun (line ("ssssssss"), 1.1, blockSize, inside);
+            CHECK (cut.events.size() > 6);
+            for (size_t i = 1; i < cut.events.size(); ++i)
+                if (cut.events[i].type == Type::noteOn && cut.events[i].step == 0)
+                {
+                    CHECK (! cut.events[i].legato);
+                    CHECK (cut.events[i - 1].type == Type::noteOff);
+                    CHECK (cut.frames[i] - cut.frames[i - 1] <= 1);
+                }
+
+            // Every pass plays the same notes: none dropped or doubled at the seam.
+            const auto steady = loopRun (line ("nnnn"), 1.0, blockSize, inside);
+            int count = 0;
+            for (size_t i = 0; i < steady.events.size(); ++i)
+                if (steady.events[i].type == Type::noteOn)
+                {
+                    CHECK (steady.events[i].step == count % 4);
+                    CHECK (std::abs (steady.frames[i] - count * 6000) <= 1);
+                    ++count;
+                }
+            CHECK (count >= 16);
+        }
+}
+
+static void testHostStopsAndPatternOff()
+{
+    using Type = NoteEvent::Type;
+    auto p = line ("stttttttn");
+    p.cutoffLane[0] = 100;
+
+    // Stopping ends the held note and hands the cutoff back, once.
+    Sequencer seq;
+    seq.setPattern (p);
+    HostRun h;
+    h.block (seq, hostAt (0.0), 480);
+    CHECK (h.run.events.size() == 1 && h.run.cutoffs.size() == 1 && h.run.cutoffs[0].value == 100);
+    auto stopped = hostAt (0.02);
+    stopped.playing = false;
+    h.block (seq, stopped, 480);
+    h.block (seq, stopped, 480);
+    CHECK (h.run.events.size() == 2 && h.run.events[1].type == Type::noteOff);
+    CHECK (h.run.cutoffs.size() == 2 && h.run.cutoffs[1].value == kNoLaneValue);
+    CHECK (! seq.isPlaying());
+
+    // So does turning the pattern off, and then nothing plays until it is on again.
+    HostRun off;
+    off.block (seq, hostAt (0.0), 480);
+    seq.setPatternOn (false);
+    for (int b = 1; b < 200; ++b)
+        off.block (seq, hostAt (b * 0.02), 480);
+    CHECK (off.run.events.size() == 2 && off.run.events[1].type == Type::noteOff && off.run.frames[1] == 480);
+    CHECK (off.run.cutoffs.size() == 2);
+    seq.setPatternOn (true);
+    off.block (seq, hostAt (2.0), 480); // step 8 of 9
+    CHECK (off.run.events.size() == 3 && off.run.events[2].type == Type::noteOn);
+
+    // Locating away from the middle of a held note ends it.
+    HostRun jumped;
+    Sequencer seq2;
+    seq2.setPattern (p);
+    jumped.block (seq2, hostAt (0.0), 480);
+    jumped.block (seq2, hostAt (4.6), 480);
+    CHECK (jumped.run.events.size() == 2 && jumped.run.events[1].type == Type::noteOff);
+}
+
+static void testPatternSlots()
+{
+    Sequencer seq;
+    seq.setPattern (0, line ("nnnn"));
+    seq.setPattern (5, line (".n.n"));
+    CHECK (seq.getCurrentPattern() == 0);
+
+    HostRun h;
+    for (int b = 0; b < 50; ++b) // beats 0..1
+        h.block (seq, hostAt (b * 0.02), 480);
+    seq.setCurrentPattern (5);
+    const auto before = h.run.events.size();
+    for (int b = 50; b < 100; ++b) // beats 1..2
+        h.block (seq, hostAt (b * 0.02), 480);
+    int first = 0, second = 0;
+    for (size_t i = 0; i < h.run.events.size(); ++i)
+        if (h.run.events[i].type == NoteEvent::Type::noteOn)
+            ++(i < before ? first : second);
+    CHECK (first == 4 && second == 2);
+
+    seq.setCurrentPattern (99);
+    CHECK (seq.getCurrentPattern() == kNumPatterns - 1);
 }
 
 // --- Voice ------------------------------------------------------------------
@@ -1036,6 +1301,11 @@ int main()
     testTies();
     testSequencerSwingAndTranspose();
     testSequencerStops();
+    testHostMatchesOwnClock();
+    testHostPosition();
+    testHostLoops();
+    testHostStopsAndPatternOff();
+    testPatternSlots();
     testVoiceBasics();
     testVoicePitch();
     testVoiceSlide();

@@ -1,5 +1,7 @@
 #include "EffectsPanel.h"
 
+#include <utility>
+
 namespace
 {
 const juce::Colour delayColour { 0xffc58cff };
@@ -88,6 +90,7 @@ EffectsPanel::EffectsPanel()
     reverbTitle.setTooltip ("Space around the sound, after the delay. Turn up Mix to hear it");
 
     updateKnobCaptions();
+    shown = getSettings();
 }
 
 basssynth::EffectsSettings EffectsPanel::getSettings() const
@@ -105,20 +108,30 @@ basssynth::EffectsSettings EffectsPanel::getSettings() const
     return s;
 }
 
-void EffectsPanel::setSettings (const basssynth::EffectsSettings& settings)
+void EffectsPanel::setSettings (const basssynth::EffectsSettings& settings) { show (settings, false); }
+void EffectsPanel::refresh (const basssynth::EffectsSettings& settings) { show (settings, true); }
+
+void EffectsPanel::show (const basssynth::EffectsSettings& settings, bool skipHeldKnobs)
 {
+    auto setKnob = [&] (KnobId id, float value)
+    {
+        if (! (skipHeldKnobs && knobs[id].isMouseButtonDown()))
+            knobs[id].setValue (value, juce::dontSendNotification);
+    };
+
     const auto s = basssynth::clampEffects (settings);
     delayTimeBox.setSelectedId (1 + (int) s.delayTime, juce::dontSendNotification);
-    knobs[delayFeedback].setValue (s.delayFeedback, juce::dontSendNotification);
-    knobs[delayTone].setValue (s.delayTone, juce::dontSendNotification);
-    knobs[delayMix].setValue (s.delayMix, juce::dontSendNotification);
+    setKnob (delayFeedback, s.delayFeedback);
+    setKnob (delayTone, s.delayTone);
+    setKnob (delayMix, s.delayMix);
     pingPongButton.setToggleState (s.delayPingPong, juce::dontSendNotification);
     reverbTypeBox.setSelectedId (1 + (int) s.reverbType, juce::dontSendNotification);
     updateTypeTooltip();
-    knobs[reverbSize].setValue (s.reverbSize, juce::dontSendNotification);
-    knobs[reverbTone].setValue (s.reverbTone, juce::dontSendNotification);
-    knobs[reverbMix].setValue (s.reverbMix, juce::dontSendNotification);
+    setKnob (reverbSize, s.reverbSize);
+    setKnob (reverbTone, s.reverbTone);
+    setKnob (reverbMix, s.reverbMix);
     updateKnobCaptions();
+    shown = getSettings();
 }
 
 void EffectsPanel::updateTypeTooltip()
@@ -129,8 +142,9 @@ void EffectsPanel::updateTypeTooltip()
 
 void EffectsPanel::changed()
 {
+    const auto from = std::exchange (shown, getSettings());
     if (onChange)
-        onChange (getSettings());
+        onChange (from, shown);
 }
 
 void EffectsPanel::updateKnobCaptions (const juce::Component* leaving)

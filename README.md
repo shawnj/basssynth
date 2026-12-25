@@ -1,6 +1,6 @@
 # BassSynth
 
-A 303-inspired bass line synthesizer and step sequencer for Apple silicon Macs, built with C++20 and [JUCE](https://juce.com).
+A 303-inspired bass line synthesizer and step sequencer for Apple silicon Macs, as an app and as a VST3 instrument for your DAW. Built with C++20 and [JUCE](https://juce.com).
 
 It is a sibling of [DrumSynth](https://github.com/shawnj/drumsynth) and [Sampler](https://github.com/shawnj/sampler), and keeps their app shell, transport bar, settings, MIDI input, project files and export. The difference is the instrument: one monophonic voice with a resonant filter, driven by a pattern of notes with accent and slide.
 
@@ -21,6 +21,7 @@ BassSynth is an original program. It is not affiliated with or endorsed by any m
 - MIDI input: keys play the synth directly, with accent above a velocity you choose. Hold one key and press another to slide to it.
 - **Delay** (tempo-synced, with Feedback, Tone, Mix and Ping-pong) and **Reverb** (Room, Hall, Plate, Spring or Gated, with Size, Tone and Mix) on the output. Both are off until you turn up their Mix, are saved in projects, and are heard in exports.
 - Export the current pattern to WAV or AIFF
+- A VST3 instrument plugin that follows your DAW's tempo and transport, with automation of every knob, the effects and the pattern that plays
 - MIDI CC control of the Cutoff, Res, Env Mod and Decay knobs, with MIDI learn
 - A Settings window for the audio output device, sample rate, buffer size, MIDI input devices, MIDI channel, accent velocity and knob CCs
 
@@ -46,6 +47,7 @@ BassSynth is an original program. It is not affiliated with or endorsed by any m
 | --- | --- | --- |
 | v0.1 | App shell from DrumSynth, bass voice, pattern sequencer with accent, slide and tie, 8 patterns, MIDI, projects, export, CI | Done |
 | v0.2 | MIDI CC knob control with MIDI learn, delay and reverb, cutoff automation lane | Done |
+| v0.3 | VST3 plugin | Done |
 
 Ideas for later versions:
 
@@ -67,25 +69,51 @@ Ideas for later versions:
 - **Effects:** turn up **Mix** under Delay or Reverb to hear it. Pick the delay **Time** as a note length; it follows the BPM. Hover over a knob to see its value; double-click it for its default.
 - **Export:** click **Export** to render the current pattern (one cycle, or a set number of bars) to WAV or AIFF. The cutoff lane plays in the export just as it does live, and the file starts with the filter where the lane leaves it at the end of the pattern, so the first pass sounds like every repeat. One cycle loops seamlessly, though with delay or reverb on the file starts dry, without the tail of the cycle before it.
 
+## Using the plugin
+
+![The BassSynth plugin playing a pattern, with Pattern on and the tempo from the DAW at the top right](docs/plugin-screenshot.png)
+
+The plugin has the same synth, effects and patterns as the app. Add it to a MIDI or instrument track. These things differ:
+
+- **Transport:** the pattern follows your DAW's play position, loop and tempo, so there is no Play or BPM. Step 1 lines up with the start of the song. A slide on the last step glides over the seam of a loop.
+- **Starting point:** a new plugin has empty patterns, so it stays silent next to your MIDI clips until you draw a line or press **Random**.
+- **MIDI notes and the pattern:** the synth has one voice. While a MIDI note is held it has the voice to itself, and the pattern comes back when the note ends. Turn **Pattern on** off to play from MIDI only. As in the app, overlapping notes slide and hard notes are accented.
+- **Automation:** every knob, the waveform, all delay and reverb controls, **Swing**, **Pattern** (which of the 8 plays) and **Pattern On** appear in your DAW. Automate **Pattern** to arrange a song from the 8 slots. In Ableton Live, click **Configure** on the device and move a knob to add it. While a pattern's cutoff lane plays, it overrides Cutoff automation.
+- **Settings:** the MIDI channel, accent velocity and knob CCs belong to each copy of the plugin.
+- **Saving:** everything is saved inside your DAW project. **Project** still opens and saves `.basssynth` files, to swap work with the app.
+- **Window size:** drag the bottom right corner.
+
 ## Install a build
 
 Every merged pull request publishes a new GitHub Release with the DMG attached, so the easiest way to get the latest build is the **Releases** page of this repository: open the newest release and download `BassSynth-<version>.dmg`.
 
 Pull requests that are still open also build a DMG. To get one, open the run under **Actions** and download the **BassSynth-macOS** artifact. GitHub delivers it as a zip file; unzip it to get the DMG.
 
+The DMG holds the app, the plugin and a short install guide.
+
+### The app
+
 The app is not signed with an Apple Developer ID, so macOS blocks it the first time you open it. After you drag it to Applications, use either of these to open it:
 
 - In Terminal, run `xattr -dr com.apple.quarantine /Applications/BassSynth.app` once. This also fixes an "app is damaged" message.
 - Or try to open the app once, then go to **System Settings > Privacy & Security** and click **Open Anyway** next to the message about BassSynth.
 
+### The VST3 plugin
+
+1. Quit your DAW, then drag `BassSynth.vst3` from the DMG into `~/Library/Audio/Plug-Ins/VST3`. In Finder, press Cmd+Shift+G to go there. If the folder does not exist, create it.
+2. The plugin is not signed either, and **Open Anyway** is not reliable for plugins. In Terminal, run `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/BassSynth.vst3`. Do this again after each update.
+3. Open your DAW and rescan its plugins. In Ableton Live, turn on **Use VST3 Plug-In System Folders** under **Plug-Ins** in Live's settings.
+
+The plugin needs a DAW that supports VST3 and runs natively on Apple silicon, not under Rosetta. Logic Pro and GarageBand do not support VST3.
+
 ### Releases and version numbers
 
 Each merge to `main` gets the next tag in the form `vMAJOR.MINOR.N`:
 
-- `MAJOR.MINOR` comes from `project(BassSynth VERSION ...)` in `CMakeLists.txt` (currently `0.1`).
-- `N` counts up by one with every merge: since `v0.1.0` already exists, the next merge is released as `v0.1.1`, then `v0.1.2`, and so on.
-- To start a new series, change the version in `CMakeLists.txt` (for example to `0.2.0`). The next merge is then released as `v0.2.0`.
-- The app's own version (in Finder's Get Info) is set to the same number when CI builds it, so you never edit the version by hand for each pull request. Local builds show the version from `CMakeLists.txt`.
+- `MAJOR.MINOR` comes from `project(BassSynth VERSION ...)` in `CMakeLists.txt` (currently `0.3`).
+- `N` counts up by one with every merge: `v0.3.0`, `v0.3.1`, `v0.3.2`, and so on.
+- To start a new series, change the version in `CMakeLists.txt` (for example to `0.4.0`). The next merge is then released as `v0.4.0`.
+- The version of the app and the plugin (in Finder's Get Info) is set to the same number when CI builds it, so you never edit the version by hand for each pull request. Local builds show the version from `CMakeLists.txt`.
 
 The release notes list the pull requests merged since the previous release. You can still release by hand by pushing a tag (for example `git tag v1.0.0 && git push --tags`); that release uses your tag as is.
 
@@ -101,6 +129,7 @@ cd ~/repos/basssynth
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release -j
 open build/BassSynth_artefacts/Release/BassSynth.app
+# The plugin is build/BassSynthPlugin_artefacts/Release/VST3/BassSynth.vst3
 
 # Run the unit tests
 ctest --test-dir build --output-on-failure
@@ -123,14 +152,16 @@ The engine core has no JUCE dependency, so its tests also build on their own: `c
 src/core/     Engine code with no JUCE dependency, unit tested: the bass voice (BassVoice.h),
               patterns, the sequencer, timing, MIDI settings, volume, delay and reverb (Effects.h), export lengths
 src/engine/   SynthEngine (the voice on the audio thread, with live MIDI notes) and the pattern exporter
+src/session/  One synth instance's state and playback, with no UI (the window shows and edits it)
+src/plugin/   VST3 plugin: the processor, its automation parameters and its window
 src/project/  Project save/load (.basssynth files)
-src/ui/       Transport bar, synth panel, effects panel, pattern editor, Settings and Export windows
+src/ui/       The window shared by the app and the plugin (SynthView): transport bar, synth panel, effects panel, pattern editor, Settings and Export windows
 src/          App entry point, main window, persistent settings
-tests/        Unit tests for src/core, export and engine tests, and project save/load tests
+tests/        Unit tests for src/core, export and engine tests, project save/load tests, and tests of the plugin's processor
 assets/icon/  App icon: icon.svg source, icon-1024.png (used by the build), BassSynth.icns
-docs/         The README screenshot
+docs/         The README screenshots and the install guide in the DMG
 tools/        make_icon.py regenerates the icon PNG and .icns from icon.svg
-.github/      CI: build, test and package a DMG on macos-15; release it on merge
+.github/      CI: build, test, validate the plugin and package a DMG on macos-15; release it on merge
 ```
 
 ## Contributing
@@ -156,4 +187,5 @@ BassSynth is built on [JUCE](https://juce.com), which it downloads at configure 
 ### Third-party code
 
 - [JUCE](https://github.com/juce-framework/JUCE), AGPLv3 or commercial, fetched by CMake and not stored in this repository
+- Steinberg's VST 3 SDK, as included in JUCE, [MIT licensed](https://github.com/steinbergmedia/vst3sdk/blob/master/LICENSE.txt)
 - The delay and reverb in `src/core/Effects.h` follow the public-domain Freeverb design by Jezar at Dreampoint

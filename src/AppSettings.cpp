@@ -14,10 +14,10 @@ juce::String knobCcKey (size_t slot)
 }
 } // namespace
 
-AppSettings::AppSettings()
+AppSettings::AppSettings (const juce::String& fileName)
 {
     juce::PropertiesFile::Options options;
-    options.applicationName = "BassSynth";
+    options.applicationName = fileName;
     options.filenameSuffix = "settings";
     options.folderName = "BassSynth";
     options.osxLibrarySubFolder = "Application Support";

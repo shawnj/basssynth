@@ -39,6 +39,11 @@ juce::String save (const ProjectState& state, const juce::File& file);
 // defaults. Returns an error message, or empty on success.
 juce::String load (const juce::File& file, ProjectState& state);
 
+// The same, as the JSON tree inside the file. A plugin keeps this in its
+// host's project instead of a file of its own.
+juce::var toVar (const ProjectState& state);
+juce::String fromVar (const juce::var& root, ProjectState& state);
+
 // Makes sure a chosen path ends in ".basssynth".
 juce::File withExtension (const juce::File& chosen);
 

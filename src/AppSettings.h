@@ -6,11 +6,12 @@
 #include <juce_data_structures/juce_data_structures.h>
 
 // Persistent app preferences, stored in
-// ~/Library/Application Support/BassSynth/BassSynth.settings on macOS.
+// ~/Library/Application Support/BassSynth/BassSynth.settings on macOS. The
+// plugin has its own file there, so the two never overwrite each other.
 class AppSettings
 {
 public:
-    AppSettings();
+    explicit AppSettings (const juce::String& fileName = "BassSynth");
 
     // The project file that was open when the app last quit (invalid if none).
     juce::File getLastProject() const;
